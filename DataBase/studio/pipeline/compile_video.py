@@ -513,6 +513,21 @@ def _no_candidates(res: dict) -> str:
             "từ khoá rộng hơn (gốc từ kèm *, vd transplant*) rồi bấm Quét lại")
 
 
+def _scan_key(prompt: str, model: str, effort: str) -> str:
+    """Identity of one scan batch: a rescan reuses the saved answer only when the exact same question was asked."""
+    return hashlib.sha1(f"{model}|{effort}|{prompt}".encode("utf-8")).hexdigest()
+
+
+def _cached_scan(work: Path, step: str, key: str) -> str | None:
+    """Saved answer of a batch that was read and parsed with this key (scan_*.md + scan_*.key), else None."""
+    try:
+        if (work / f"{step}.key").read_text(encoding="utf-8").strip() == key:
+            return (work / f"{step}.md").read_text(encoding="utf-8")
+    except OSError:
+        pass
+    return None
+
+
 def _scan(job: dict, s: dict, runs: list) -> dict:
     """Candidates of the job from the keyword windows, read tier by tier (1 core -> 2 near -> 3 wide): a wider tier is
     read only while the pool is under compile_pool_factor x the requested length and the token budget lasts.
@@ -530,23 +545,49 @@ def _scan(job: dict, s: dict, runs: list) -> dict:
     model = db.get_setting("claude_model_compile_scan") or "sonnet"
     effort = db.get_setting("claude_effort_compile_scan") or "medium"
     abort = threading.Event()             # one batch failed: the others stop instead of spending tokens for nothing
-    picked, notes, read_wins = [], [], []
+    picked, notes, read_wins, failed, n_batches = [], [], [], [], 0
     used, dropped, tiers_read, tiers_skipped, skip_reason = 0, 0, [], [], ""
 
-    def read(i: int, batch: list[dict], step: str, default_tier: int) -> tuple[list[dict], str]:
-        text = _claude(job_id, _scan_prompt(job, s, batch), step, model, effort, runs,
-                       env_extra=topic_scan.SCAN_ENV, abort=abort)
-        try:
-            found = topic_scan._parse_json(text)
-        except ValueError as e:
-            raise RuntimeError(f"lô {i}: {e}") from e
+    retries = max(0, db.setting_int("compile_batch_retries"))
+    skip_failed = (db.get_setting("compile_batch_on_fail") or "skip") != "stop"
+
+    def read(i: int, batch: list[dict], step: str, default_tier: int) -> tuple[list[dict], str, str]:
+        """(passages, Claude's note, error). A batch whose answer cannot be read is asked again `retries` times;
+        after that it is skipped (error set, the other batches go on) unless compile_batch_on_fail = stop."""
+        err = None
+        prompt = _scan_prompt(job, s, batch)
+        key, work = _scan_key(prompt, model, effort), work_dir(job_id)
+        cached = _cached_scan(work, step, key)
+        for attempt in range(retries + 1):
+            _check_stop(job_id)
+            if abort.is_set():
+                raise RuntimeError("dừng vì lô khác lỗi")
+            try:
+                if cached is not None:    # same batch already read by an earlier (failed or stopped) scan: no tokens
+                    text, cached = cached, None
+                else:
+                    text = _claude(job_id, prompt, step + (f"_retry{attempt}" if attempt else ""),
+                                   model, effort, runs, env_extra=topic_scan.SCAN_ENV, abort=abort)
+                found = topic_scan._parse_json(text)
+                (work / f"{step}.md").write_text(text, encoding="utf-8")
+                (work / f"{step}.key").write_text(key, encoding="utf-8")
+                break
+            except Exception as e:  # noqa: BLE001
+                if job_id in _stop or abort.is_set():
+                    raise
+                err = e
+                log.warning("compile %s batch %s attempt %s failed: %s", job_id, i, attempt + 1, e)
+        else:
+            if not skip_failed:
+                raise RuntimeError(f"lô {i}: {err}") from err
+            return [], "", f"lô {i}: {str(err)[:200]}"
         note = ""
         if not found:                     # Claude's explanation outside the JSON block tells the user what it read
             note = re.sub(r"\s+", " ", re.sub(r"```json.*?```", "", text, flags=re.S)).strip()[:300]
         out = [x for x in (topic_scan._snap(it, batch) for it in found) if x]
         for x in out:                     # Claude's read of the content wins; the window's keyword tier is the fallback
             x["tier"] = _tier(x.get("tier"), default_tier)
-        return out, note
+        return out, note, ""
 
     for k, tier in enumerate(stages):
         _check_stop(job_id)
@@ -571,6 +612,7 @@ def _scan(job: dict, s: dict, runs: list) -> dict:
                 + (f", bỏ {d} vùng ít khớp vì vượt ngân sách" if d else "")
                 + (f" · kho đang có {round(pool / 60)} phút" if tiers_read[:-1] else ""))
         results = {}
+        n_batches += len(batches)
         _progress(job_id, f"Claude đọc {label}: xong 0/{len(batches)} lô ({info})")
         default_tier = tier or 2
         with ThreadPoolExecutor(max_workers=workers, thread_name_prefix=f"compile-scan-{job_id}") as pool_ex:
@@ -580,17 +622,23 @@ def _scan(job: dict, s: dict, runs: list) -> dict:
                 for fut in as_completed(futs):
                     results[futs[fut]] = fut.result()
                     _check_stop(job_id)
-                    _progress(job_id, f"Claude đọc {label}: xong {len(results)}/{len(batches)} lô ({info})")
+                    bad = sum(1 for r in results.values() if r[2])
+                    _progress(job_id, f"Claude đọc {label}: xong {len(results)}/{len(batches)} lô ({info})"
+                              + (f" · bỏ qua {bad} lô lỗi" if bad else ""))
             except BaseException:
                 abort.set()
                 for f in futs:
                     f.cancel()
                 raise
         for i in sorted(results):         # batch order, as before (dedupe keeps the best score anyway)
-            found, note = results[i]
+            found, note, err = results[i]
+            if err:
+                failed.append(f"tầng {tier} {err}" if tier else err)
             picked += found
             if note:
                 notes.append(note)
+    if failed and len(failed) == n_batches:   # nothing was read: a real failure (usage limit, login...), not one bad answer
+        raise RuntimeError(f"mọi lô quét đều lỗi · {failed[-1]}")
     picked = [p for p in topic_scan._dedupe(picked) if p["end_sec"] - p["start_sec"] >= 45]
     missing_eps = set()
     with db.tx() as c:
@@ -611,7 +659,7 @@ def _scan(job: dict, s: dict, runs: list) -> dict:
     return {"candidates": n, "found": len(picked), "missing_eps": missing_eps, "windows": len(read_wins),
             "episodes": {w["episode_id"] for w in read_wins}, "notes": notes,
             "tiers_read": tiers_read, "tiers_skipped": tiers_skipped,
-            "skip_reason": skip_reason, "dropped": dropped}
+            "skip_reason": skip_reason, "dropped": dropped, "failed": failed}
 
 
 def _pool_sec(picked: list[dict]) -> float:
@@ -851,6 +899,8 @@ def _run_plan(job_id: int, keep_keywords: bool = False) -> None:
                     "budget": f"hết ngân sách token quét, chưa đọc tầng {skipped}: tăng 'Ngân sách token quét' nếu "
                               "cần thêm nội dung mở rộng"}.get(res.get("skip_reason")) if skipped else "")
             scanned = "đã quét tầng " + ", ".join(map(str, res["tiers_read"])) + (f" ({why})" if why else "") + " · "
+        if res.get("failed"):
+            scanned += f"bỏ qua {len(res['failed'])} lô lỗi ({'; '.join(res['failed'])[:300]}) · "
         _set(job_id, status="review", error=None, progress_msg=f"mạch đã sẵn sàng · {scanned}{n} ứng viên · "
                                                               f"{claude_runner.describe_run(claude_runner.merge_runs(runs))}")
         _note(job_id, "review", "Video tổng hợp cần duyệt mạch", f"{n} ứng viên · sửa lời dẫn/thứ tự rồi bấm Dựng video")

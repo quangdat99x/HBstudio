@@ -3,6 +3,7 @@
 {% macro guest_row(x, secondary) %}
   <li class="guest-row {{ 'secondary' if secondary }}" data-name="{{ x.name|lower }}">
     <div class="guest-line">
+      {% if x.yt_trend is not none %}<span class="pill trend-pill" title="độ tìm kiếm YouTube: hạng {{ x.trend_rank }}/{{ ov.measured }} · {{ x.yt_trend_note }} · đo {{ (x.yt_trend_at or '')[:10] }}">▶ {{ '%.0f'|format(x.yt_trend) if x.yt_trend >= 1 else ('<1' if x.yt_trend > 0 else '0') }}</span>{% endif %}
       <b>{{ x.name }}</b>
       {% for e in x.episodes %}<a class="pill ep" href="/episodes/{{ e.id }}">{{ e.id }}</a>{% endfor %}
       <span class="muted small">{{ x.highlights }} highlight{% if x.zoomed %} · {{ x.zoomed }} đã zoom{% endif %}</span>
@@ -28,11 +29,41 @@
       <button class="btn btn-small btn-ghost js-classify" onclick="classify(true)" title="Claude xếp lại mọi khách, trừ khách bạn đã sửa tay">Phân nhóm lại tất cả</button>
     </div>
   </div>
+  <div class="card-body row wrap gap">
+    <span class="small">Xếp khách:</span>
+    <a class="pill {{ 'ok' if ov.sort == 'trend' }}" href="?sort=trend">độ tìm kiếm YouTube</a>
+    <a class="pill {{ 'ok' if ov.sort != 'trend' }}" href="?sort=highlights">số highlight</a>
+    <span class="grow"></span>
+    <button class="btn btn-small btn-primary js-trends" onclick="runTrends(false)" title="Google Trends · YouTube Search: đo khách chưa có điểm hoặc điểm cũ hơn 30 ngày">Đo độ tìm kiếm YouTube</button>
+    <button class="btn btn-small btn-ghost js-trends" onclick="runTrends(true)">Đo lại tất cả</button>
+    <button class="btn btn-small btn-ghost" onclick="document.getElementById('trends-dialog').showModal()">Mốc so sánh</button>
+  </div>
+  <div class="card-body small muted" id="trends-status">
+    {% if trends.running %}Đang đo: {{ trends.done }}/{{ trends.total }} · {{ trends.message }}
+    {% elif trends.error %}<span class="danger">{{ trends.error }}</span>
+    {% elif ov.measured %}▶ = độ tìm kiếm tên khách trên YouTube {{ trends.note }}. Đã đo {{ ov.measured }}/{{ ov.guests|length }} khách. Tên phổ biến (trùng người khác) có thể bị đo cao hơn thật.
+    {% else %}Chưa đo độ tìm kiếm YouTube. Bấm "Đo độ tìm kiếm YouTube" (Google Trends, khoảng {{ ((ov.guests|length) / 4 * 9 / 60)|round(0, 'ceil')|int }} phút).{% endif %}
+  </div>
   <div class="card-body small muted">
     {{ ov.guests|length }} khách · {{ used|length }} nhóm có khách. Nhóm đi theo clip của khách, không theo nghề: nhóm chính là nơi có nhiều highlight mạnh nhất (diễn viên hài và võ sĩ giữ nhóm theo con người họ), nhóm phụ cần ít nhất 2 clip, hiện mờ ở nhóm đó.
     Dòng "clip:" đếm highlight theo theme chính. Khách của tập mới được Claude xếp nhóm ngay ở bước chọn nội dung. Bấm "xem highlight" để mở mọi highlight của cả nhóm trong trang Tìm kiếm.
   </div>
 </section>
+
+{% if ov.ranking %}
+<details class="card trend-rank">
+  <summary class="card-header"><h2>Bảng xếp hạng độ tìm kiếm YouTube <span class="muted">{{ ov.measured }} khách</span></h2></summary>
+  {% set top = ov.ranking[0].yt_trend or 1 %}
+  <ol class="guest-list">{% for x in ov.ranking %}
+    <li class="guest-row" data-name="{{ x.name|lower }}"><div class="guest-line">
+      <span class="muted small nowrap">#{{ loop.index }}</span><b>{{ x.name }}</b>
+      <span class="muted small">{{ ov.names.get(x.group_slug, 'chưa phân nhóm') }} · {{ x.highlights }} highlight</span>
+      <span class="grow"></span>
+      <span class="trend-bar" style="--w:{{ [100 * x.yt_trend / top, 1]|max }}%"></span>
+      <span class="small nowrap">{{ '%.1f'|format(x.yt_trend) }}</span>
+    </div></li>{% endfor %}</ol>
+</details>
+{% endif %}
 
 {% if ov.unassigned %}
 <section class="card group-card unassigned">
@@ -76,9 +107,37 @@
     <button class="btn btn-small btn-primary" onclick="saveGuest()">Lưu</button>
   </div>
 </dialog>
+
+<dialog id="trends-dialog" class="modal">
+  <h3>Mốc so sánh độ tìm kiếm</h3>
+  <p class="small muted">Google Trends chỉ cho số tương đối. Mọi khách được so với cùng một mốc (= 100); đổi mốc, vùng hay thời gian thì đo lại tất cả.</p>
+  <label>Mốc (tên một người)<input class="input" id="td-anchor" value="{{ trends_cfg.anchor }}"></label>
+  <label>Vùng (mã nước, hoặc world)<input class="input" id="td-geo" value="{{ trends_cfg.geo or 'world' }}"></label>
+  <label>Khoảng thời gian<select class="input" id="td-time">
+    {% for v, n in [('today 3-m', '3 tháng'), ('today 12-m', '12 tháng'), ('today 5-y', '5 năm')] %}<option value="{{ v }}" {{ 'selected' if trends_cfg.time == v }}>{{ n }}</option>{% endfor %}</select></label>
+  <div class="row gap end" style="margin-top:10px">
+    <button class="btn btn-small btn-ghost" onclick="document.getElementById('trends-dialog').close()">Huỷ</button>
+    <button class="btn btn-small btn-primary" onclick="saveTrends()">Lưu và đo lại tất cả</button>
+  </div>
+</dialog>
 {% endblock %}
 {% block scripts %}
 <script>
+async function runTrends(all, extra){
+  if(all && !extra && !confirm('Đo lại độ tìm kiếm YouTube cho mọi khách?')) return;
+  const r=await api('/api/guests/trends', Object.assign({all}, extra||{}));
+  if(r.error){ toast(r.error); return; } pollTrends(); }
+function saveTrends(){ document.getElementById('trends-dialog').close();
+  runTrends(true, {anchor:document.getElementById('td-anchor').value, geo:document.getElementById('td-geo').value,
+                   time:document.getElementById('td-time').value}); }
+async function pollTrends(){
+  const box=document.getElementById('trends-status'); document.querySelectorAll('.js-trends').forEach(b=>b.disabled=true);
+  const r=await (await fetch('/api/guests/trends')).json();
+  if(r.running){ box.textContent=`Đang đo: ${r.done}/${r.total} · ${r.message}`; setTimeout(pollTrends, 3000); return; }
+  document.querySelectorAll('.js-trends').forEach(b=>b.disabled=false);
+  if(r.error){ box.innerHTML=''; const s=document.createElement('span'); s.className='danger'; s.textContent=r.error; box.append(s); toast(r.error); }
+  else { toast(r.message||'Đã đo xong'); setTimeout(()=>location.reload(), 1200); } }
+{% if trends.running %}pollTrends();{% endif %}
 function filterGuests(q){ q=q.trim().toLowerCase();
   document.querySelectorAll('.guest-row').forEach(li=>li.hidden = !!q && !li.dataset.name.includes(q));
   document.querySelectorAll('.group-card').forEach(c=>c.hidden = !!q && !c.querySelector('.guest-row:not([hidden])')); }

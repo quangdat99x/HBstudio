@@ -13,13 +13,22 @@ Bên trong luôn cùng một format trên mọi máy:
 <thư mục data>\YouTube\Full\              video tập đầy đủ + <tên video>.transcript.json
 <thư mục data>\YouTube\Full\<MÃ - Show>\  như trên, chia theo show (vd `WHYFILES - The Why Files`, `JRE - Joe Rogan Experience`)
 <thư mục data>\YouTube\Cutlists\          cutlist_<TẬP>.json
-<thư mục data>\YouTube\Clips\<tập>\       clip, bản zoom, thumbnail, _studio.json
-<thư mục data>\YouTube\Tong-hop\          video tổng hợp
+<thư mục data>\YouTube\Output\Clips\<tập>\    clip, bản zoom, nối hook, phim tài liệu, thumbnail, _studio.json
+<thư mục data>\YouTube\Output\Tong-hop\        video tổng hợp (parts\ = file trung gian lúc ghép)
 <thư mục data>\VideoLab\creater-projects\<dự án>\   dự án Creater Vid (có project.json)
 ```
 
+**Data gốc và video tạo ra tách riêng.** `Full\` + `Cutlists\` là data gốc: video tập và kết quả chọn nội dung, luôn
+giữ. `Output\` là mọi video tool tạo ra (cắt, zoom, nối hook, phim tài liệu, tổng hợp): xoá lúc nào cũng được vì
+làm lại được từ data gốc. Pipeline **không tự cắt clip** nữa: chạy xong chọn nội dung là dừng (transcript → chọn
+nội dung → kho highlight). Cần đoạn nào thì vào trang tập bấm **✂ Cắt đoạn này** (hoặc tick nhiều đoạn → ✂ Cắt đoạn
+đã chọn): Video Cutter cắt đúng đoạn đó (kèm hook) từ video Full vào `Output\Clips\<tập>\`. Bấm 🔍 Zoom ở đoạn chưa
+cắt thì tool tự cắt trước rồi zoom. Máy còn dùng bố cục cũ (`YouTube\Clips`, `YouTube\Tong-hop`): Studio tự chuyển
+vào `Output\` và sửa đường dẫn trong database ở lần khởi động đầu tiên sau khi lấy code mới.
+
 Chuyển data sang máy kia: chép đúng thư mục con sang thư mục data của máy kia (ví dụ chép
-`D:\DATA TOOL\YouTube\Clips\Joe Rogan Experience #2562 - …` vào `<data máy kia>\YouTube\Clips\`). Không cần bấm gì:
+`D:\DATA TOOL\YouTube\Output\Clips\Joe Rogan Experience #2562 - …` vào `<data máy kia>\YouTube\Output\Clips\`).
+Không cần bấm gì:
 - **Studio** (mỗi phút, chờ chép xong): nạp cutlist, transcript và thư mục clip vào Kho highlight. File `_studio.json`
   trong thư mục clip mang theo những thứ chỉ database biết: Title / metadata đã viết, các bản thumbnail, trạng thái
   từng đoạn, phần phân tích, cả show podcast nếu máy kia chưa có. Gộp kiểu cộng dồn: máy nhận giữ nguyên cái nó đã có,

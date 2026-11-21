@@ -1,11 +1,17 @@
-"""Layout of the media folder (setting media_root):
+"""Layout of the media folder (setting media_root). Source data and what the tools make are kept apart.
 
+Source data (kept):
     <media_root>\\Full\\       full episode videos + their .transcript.json (drop new downloads here)
     <media_root>\\Full\\<ID - show>\\   same, sorted by show: a video put here belongs to that show whatever its name
     <media_root>\\Cutlists\\   cutlist_<EP>.json (old/backup copies in Cutlists\\_old)
-    <media_root>\\Clips\\      one folder per episode with its clips, zoomed clips and thumb_NN folders
-    <media_root>\\Tong-hop\\   compilation videos
+Made by the tools (Output\\: every cut, zoom, hook join, documentary, thumbnail and compilation; all of it can be
+deleted and made again from the source data):
+    <media_root>\\Output\\Clips\\<episode>\\   clips cut on request, zoomed clips, thumb_NN folders, _studio.json
+    <media_root>\\Output\\Tong-hop\\<video>\\  compilation videos and topic-scan cuts (parts\\ = their working files)
     <media_root>\\_old\\       leftovers (.ytdl, empty thumb folders, ...)
+
+Before 2026-11-22 Clips\\ and Tong-hop\\ sat directly in <media_root>: ensure() moves them into Output\\ and
+portable.rebase_text() rewrites the stored paths.
 """
 from __future__ import annotations
 
@@ -15,6 +21,7 @@ from typing import Optional
 from . import db
 
 FULL, CUTLISTS, CLIPS, TONGHOP, OLD = "Full", "Cutlists", "Clips", "Tong-hop", "_old"
+OUTPUT = "Output"
 
 
 def root() -> Path:
@@ -29,12 +36,49 @@ def cutlists_dir() -> Path:
     return root() / CUTLISTS
 
 
+def output_dir() -> Path:
+    """Everything the tools make (clips, zooms, joins, thumbnails, compilations)."""
+    return root() / OUTPUT
+
+
 def clips_dir() -> Path:
-    return root() / CLIPS
+    return output_dir() / CLIPS
 
 
 def tonghop_dir() -> Path:
-    return root() / TONGHOP
+    return output_dir() / TONGHOP
+
+
+def migrate_legacy() -> int:
+    """Move <media_root>\\Clips and \\Tong-hop (layout before 2026-11-22) into Output\\. Same drive: a rename, instant.
+    An entry that already exists in Output\\ is left where it was (logged). Returns the number of entries moved."""
+    import logging
+    import shutil
+    log = logging.getLogger("studio.paths")
+    moved = 0
+    for name, new in ((CLIPS, clips_dir()), (TONGHOP, tonghop_dir())):
+        old = root() / name
+        if not old.is_dir():
+            continue
+        new.parent.mkdir(parents=True, exist_ok=True)
+        if not new.exists():
+            shutil.move(str(old), str(new))
+            moved += 1
+            continue
+        for child in list(old.iterdir()):
+            dst = new / child.name
+            if dst.exists():
+                log.warning("legacy %s left in place: %s already exists", child, dst)
+                continue
+            shutil.move(str(child), str(dst))
+            moved += 1
+        try:
+            old.rmdir()
+        except OSError:
+            pass
+    if moved:
+        log.info("moved %d legacy folders into %s", moved, output_dir())
+    return moved
 
 
 def cutlist_path(episode_id: str) -> Path:
@@ -43,6 +87,11 @@ def cutlist_path(episode_id: str) -> Path:
 
 def ensure() -> None:
     """Create the sub-folders (cheap, safe to call at startup), including one Full\\<show> folder per podcast."""
+    try:
+        migrate_legacy()
+    except OSError:                        # a file held open by another program: try again at the next start
+        import logging
+        logging.getLogger("studio.paths").exception("moving legacy Clips/Tong-hop into Output failed")
     for d in (full_dir(), cutlists_dir(), clips_dir(), tonghop_dir()):
         d.mkdir(parents=True, exist_ok=True)
     from . import podcasts

@@ -499,7 +499,8 @@ class Api:
         p = os.path.normpath(path)
         note = ''
         # chọn nhầm thư mục media của Studio (...\YouTube có Full/Clips) hay thư mục dự án: lấy thư mục data chứa nó
-        if os.path.basename(p).lower() == 'youtube' and os.path.isdir(os.path.join(p, 'Clips')):
+        if os.path.basename(p).lower() == 'youtube' and (os.path.isdir(os.path.join(p, 'Full'))
+                                                         or os.path.isdir(os.path.join(p, 'Output'))):
             p, note = os.path.dirname(p), 'đã lấy thư mục cha của YouTube'
         elif os.path.basename(p).lower() == 'creater-projects':
             p, note = os.path.dirname(os.path.dirname(p)), 'đã lấy thư mục chứa VideoLab'
@@ -1146,7 +1147,7 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
       el.textContent = '⚠ chưa chọn thư mục data cho máy này: Studio và Creater Vid đang dùng đường dẫn trong Cài đặt của chúng';
       el.className = 'sync-info warn'; return;
     }
-    el.textContent = (d.exists ? '' : '⚠ không thấy thư mục · ') + d.data_root + '  →  YouTube\\Full · Cutlists · Clips · Tong-hop  ·  VideoLab\\creater-projects' + (extra ? ' · ' + extra : '');
+    el.textContent = (d.exists ? '' : '⚠ không thấy thư mục · ') + d.data_root + '  →  YouTube\\Full · Cutlists (data gốc) · Output\\Clips · Output\\Tong-hop (video tool tạo)  ·  VideoLab\\creater-projects' + (extra ? ' · ' + extra : '');
     el.className = 'sync-info' + (d.exists ? '' : ' err');
   }
   async function showDataRoot() {

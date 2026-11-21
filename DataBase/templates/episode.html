@@ -9,7 +9,7 @@
     <div class="row gap">
       <span class="badge stage-{{ (ep.stage or 'new').split(':')[0] }}">{{ ep.stage }}</span>
       {% if ep.clip_folder %}<button class="btn btn-small" data-path="{{ ep.clip_folder }}" onclick="openFolder(this.dataset.path)">Mở thư mục clip</button>{% endif %}
-      {% if ep.stage == 'reviewing' %}<button class="btn btn-small btn-primary" onclick="approve('{{ ep.id }}')">Duyệt cutlist, bắt đầu cắt</button>{% endif %}
+      {% if ep.stage == 'reviewing' %}<button class="btn btn-small btn-primary" onclick="approve('{{ ep.id }}')">Duyệt cutlist</button>{% endif %}
       <button class="btn btn-small" onclick="runEpisode('{{ ep.id }}')">Chạy tiếp pipeline</button>
       <button class="btn btn-small btn-ghost" onclick="stopEpisode('{{ ep.id }}')">Dừng</button>
     </div>
@@ -39,10 +39,11 @@
   <div class="card-header"><h2>Đoạn highlight ({{ segments|length }})</h2>
     <div class="row gap">
       <span id="pick-bar" class="pick-bar" hidden>đã chọn <b id="pick-n">0</b> đoạn
-        <button class="btn btn-small btn-primary" onclick="zoomPicked('{{ ep.id }}')">🔍 Zoom đoạn đã chọn</button>
+        <button class="btn btn-small btn-primary" onclick="cutPicked('{{ ep.id }}')" title="Cắt các đoạn đã chọn (kèm hook) từ video Full">✂ Cắt đoạn đã chọn</button>
+        <button class="btn btn-small btn-primary" onclick="zoomPicked('{{ ep.id }}')" title="Đoạn chưa có clip sẽ được cắt trước rồi zoom">🔍 Zoom đoạn đã chọn</button>
         <button class="btn btn-small btn-danger" onclick="deletePicked()">🗑 Xoá đoạn đã chọn</button>
         <button class="btn btn-small btn-ghost" onclick="clearPicked()">Bỏ chọn</button></span>
-      <span class="muted small">bấm vào một đoạn để đọc tóm tắt, hook, keyword, xem clip và viết title; tick ô bên trái để zoom hoặc xoá nhiều đoạn</span>
+      <span class="muted small">bấm vào một đoạn để đọc tóm tắt, hook, keyword, xem clip và viết title; tick ô bên trái để cắt, zoom hoặc xoá nhiều đoạn · clip chỉ được cắt khi bấm ✂ Cắt</span>
       {% set unzoomed = segments|selectattr('clip_path')|rejectattr('clip_zoomed_path')|list %}
       <button class="btn btn-small" onclick="zoomAll('{{ ep.id }}', {{ unzoomed|length }})"
         title="Zoom mọi đoạn đã cắt mà chưa có bản zoom (kèm hook nếu bật trong Cài đặt)">🔍 Zoom tất cả{% if unzoomed %} ({{ unzoomed|length }}){% endif %}</button>
@@ -55,7 +56,7 @@
   {% set a = s.analysis or {} %}
   <details class="segment {{ 'is-hook' if s.kind == 'hook' else '' }}" id="seg-{{ s.id }}">
     <summary>
-      <span class="rank"><input type="checkbox" class="seg-pick" value="{{ s.id }}" title="chọn để zoom hoặc xoá"
+      <span class="rank"><input type="checkbox" class="seg-pick" value="{{ s.id }}" title="chọn để cắt, zoom hoặc xoá"
         data-label="#{{ s.rank or '–' }} {{ s.title }}" onclick="event.stopPropagation()" onchange="onPick()">#{{ s.rank or '–' }}</span>
       <span class="time">{{ s.start_hms }} → {{ s.end_hms }} <span class="muted">({{ '%d:%02d'|format((s.duration_sec or 0)//60, (s.duration_sec or 0)%60) }})</span></span>
       <span class="title">{{ s.title }}{% if s.preview %}<span class="sub">{{ s.preview }}</span>{% endif %}</span>
@@ -144,8 +145,10 @@
       <div class="row gap">
         {% if s.clip_zoomed_path %}<button class="btn btn-small" data-path="{{ s.clip_zoomed_path }}" onclick="preview(this.dataset.path, this)">▶ Bản zoom</button>{% endif %}
         {% if s.clip_path %}<button class="btn btn-small btn-ghost" data-path="{{ s.clip_path }}" onclick="preview(this.dataset.path, this)">▶ Bản gốc</button>{% endif %}
-        {% if s.clip_path and not s.clip_zoomed_path %}<button class="btn btn-small btn-primary" onclick="zoomSegs('{{ ep.id }}', [{{ s.id }}])"
-          title="Zoom đoạn này{% if s.hooks %} và {{ s.hooks|length }} hook của nó{% endif %}">🔍 Zoom đoạn này</button>{% endif %}
+        {% if not s.clip_path and not s.clip_zoomed_path and s.start_sec is not none %}<button class="btn btn-small btn-primary" onclick="cutSegs('{{ ep.id }}', [{{ s.id }}])"
+          title="Cắt đoạn này{% if s.hooks %} và {{ s.hooks|length }} hook của nó{% endif %} từ video Full">✂ Cắt đoạn này</button>{% endif %}
+        {% if not s.clip_zoomed_path and (s.clip_path or s.start_sec is not none) %}<button class="btn btn-small {{ 'btn-primary' if s.clip_path else '' }}" onclick="zoomSegs('{{ ep.id }}', [{{ s.id }}])"
+          title="Zoom đoạn này{% if s.hooks %} và {{ s.hooks|length }} hook của nó{% endif %}{% if not s.clip_path %} (cắt trước rồi zoom){% endif %}">🔍 Zoom đoạn này</button>{% endif %}
         {% if s.clip_zoomed_path or s.clip_path %}<button class="btn btn-small btn-ghost" data-path="{{ s.clip_zoomed_path or s.clip_path }}" onclick="openFolder(this.dataset.path)">Mở vị trí</button>{% endif %}
         {% if s.kind == 'highlight' and s.start_sec is not none %}<a class="btn btn-small" href="/compile?seed={{ s.id }}"
           title="Video tổng hợp dài: mở đầu bằng đoạn này, Claude tìm các đoạn cùng chủ đề trong mọi tập và viết lời dẫn ElevenLabs nối lại">🧩 Tạo video tổng hợp</a>{% endif %}
@@ -235,7 +238,7 @@
         <td><button class="btn btn-tiny" onclick="restoreSegs([{{ s.id }}])">Khôi phục</button></td></tr>{% endfor %}</tbody></table>
     <div class="card-body"><div class="row gap">
       <button class="btn btn-small" onclick="restoreSegs([{{ deleted|map(attribute='id')|join(',') }}])">Khôi phục tất cả</button>
-      <span class="small muted">đoạn không còn file sẽ được cắt lại khi bấm "Chạy tiếp pipeline"</span></div></div>
+      <span class="small muted">đoạn không còn file thì bấm ✂ Cắt đoạn này sau khi khôi phục</span></div></div>
   </details>
 </section>
 {% endif %}
@@ -310,6 +313,10 @@ async function pollHookJoin(id){
 async function zoomSegs(ep, ids){ const r=await api('/api/episodes/'+ep+'/zoom',{segment_ids: ids});
   toast(r.error ? (String(r.error).includes('404')? 'Studio chưa nạp tính năng Zoom theo đoạn: bấm Stop rồi Start Hổ Báo Studio trong Tool Manager' : r.error) : r.message);
   if(!r.error && r.clips) setTimeout(()=>location.reload(),1500); }
+async function cutSegs(ep, ids){ const r=await api('/api/episodes/'+ep+'/cut',{segment_ids: ids});
+  toast(r.error ? (String(r.error).includes('404')? 'Studio chưa nạp tính năng Cắt theo đoạn: bấm Stop rồi Start Hổ Báo Studio trong Tool Manager' : r.error) : r.message);
+  if(!r.error && r.clips) setTimeout(()=>location.reload(),1500); }
+function cutPicked(ep){ const boxes=pickedBoxes(); if(!boxes.length) return; cutSegs(ep, boxes.map(b=>+b.value)); clearPicked(); }
 function zoomPicked(ep){ const boxes=pickedBoxes(); if(!boxes.length) return; zoomSegs(ep, boxes.map(b=>+b.value)); clearPicked(); }
 async function zoomAll(ep, n){
   if(!confirm('Zoom tất cả'+(n?' '+n+' đoạn':'')+' chưa có bản zoom của tập này? Zoom chạy lần lượt trong hàng đợi, có thể mất khá lâu.')) return;
@@ -384,7 +391,7 @@ async function confirmDelete(){ const d=document.getElementById('del-dialog'), b
   if(r.errors && r.errors.length) msg+=' · chưa chuyển được: '+r.errors.join('; ');
   toast(msg); setTimeout(()=>location.reload(), r.errors && r.errors.length ? 5000 : 1200); }
 async function restoreSegs(ids){ const r=await api('/api/segments/restore',{ids}); if(r.error){ toast(r.error); return; }
-  toast(`Đã khôi phục ${r.restored} đoạn`+(r.missing_clips?` · ${r.missing_clips} đoạn chưa có clip, bấm "Chạy tiếp pipeline" để cắt lại`:''));
+  toast(`Đã khôi phục ${r.restored} đoạn`+(r.missing_clips?` · ${r.missing_clips} đoạn chưa có clip, bấm ✂ Cắt đoạn này khi cần`:''));
   setTimeout(()=>location.reload(),1500); }
 </script>
 {% endblock %}

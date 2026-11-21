@@ -73,6 +73,9 @@ def _migrate(conn: sqlite3.Connection) -> None:
         "compile_candidates": {
             "tier": "INTEGER",         # 1 core keyword · 2 near topic · 3 wider (Claude's read of the passage)
         },
+        "guests": {                    # YouTube search interest (studio/yt_trends.py): anchor term = 100
+            "yt_trend": "REAL", "yt_trend_note": "TEXT", "yt_trend_at": "TEXT",
+        },
     }
     for table, cols in wanted.items():
         existing = {r["name"] for r in conn.execute(f"PRAGMA table_info({table})")}

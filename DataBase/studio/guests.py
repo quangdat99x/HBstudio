@@ -170,8 +170,11 @@ def clip_evidence(clips: list[dict]) -> Optional[set[str]]:
     return {g for c in tagged for t in c["themes"] for g in THEME_TO_GROUPS.get(t, ())}
 
 
-def overview() -> dict:
-    """Groups with their guests (main members first, then guests that have it as a secondary group)."""
+def overview(sort: str = "trend") -> dict:
+    """Groups with their guests (main members first, then guests that have it as a secondary group).
+
+    sort="trend": most searched on YouTube first (yt_trends.py; guests not measured yet go last), else most highlights.
+    """
     sync_guests()
     eps = episodes_by_guest()
     clips = highlights_by_episode()
@@ -190,6 +193,12 @@ def overview() -> dict:
                        for x in clip_spread([c for e in g["episodes"] for c in clips.get(e["id"], [])])]
         guests.append(g)
     guests.sort(key=lambda g: (-g["highlights"], g["name"].lower()))
+    measured = sorted((g for g in guests if g.get("yt_trend") is not None), key=lambda g: -g["yt_trend"])
+    for i, g in enumerate(measured, 1):
+        g["trend_rank"] = i
+    if sort == "trend" and measured:
+        guests.sort(key=lambda g: (g.get("yt_trend") is None, -(g.get("yt_trend") or 0), -g["highlights"],
+                                   g["name"].lower()))
     for g in guests:
         if g["group_slug"] in by_group:
             by_group[g["group_slug"]]["main"].append(g)
@@ -198,7 +207,8 @@ def overview() -> dict:
         for s in g["also"]:
             by_group[s]["also"].append(g)
     return {"groups": list(by_group.values()), "unassigned": unassigned, "guests": guests,
-            "names": {g["slug"]: g["name_vi"] for g in grps}}
+            "names": {g["slug"]: g["name_vi"] for g in grps}, "sort": sort if measured else "highlights",
+            "measured": len(measured), "ranking": measured}
 
 
 def set_guest(guest_id: int, group: Optional[str], also: Optional[list] = None, expertise: Optional[str] = None,

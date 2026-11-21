@@ -222,7 +222,10 @@ CREATE TABLE IF NOT EXISTS guests (
   also_json   TEXT,                        -- secondary groups ["slug", ...] (0-2)
   expertise   TEXT,                        -- one line: what listeners come to hear them on
   source      TEXT,                        -- claude | manual (manual is never overwritten)
-  updated_at  TEXT
+  updated_at  TEXT,
+  yt_trend    REAL,                        -- YouTube search interest from Google Trends, anchor term = 100 (yt_trends.py)
+  yt_trend_note TEXT,                      -- scale it was measured on (anchor · region · period)
+  yt_trend_at TEXT
 );
 
 -- pipeline

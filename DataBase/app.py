@@ -14,7 +14,7 @@ from flask import Flask, abort, jsonify, redirect, render_template, request, sen
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from studio import channel_watch, config, db, devchat, export as export_mod, flow, guests, ingest, link_queue, maintenance, notify, paths, podcasts, search, tagging  # noqa: E402
+from studio import channel_watch, config, db, devchat, export as export_mod, flow, guests, ingest, link_queue, maintenance, notify, paths, podcasts, search, tagging, yt_trends  # noqa: E402
 from studio.analysis import import_markdown, sections_for_display  # noqa: E402
 from studio.textfmt import md_to_html  # noqa: E402
 from studio.util import now_iso, parse_episode_name  # noqa: E402
@@ -216,7 +216,8 @@ def episode_page(episode_id):
 
 @app.route("/guests")
 def guests_page():
-    return render_template("guests.html", page="guests", ov=guests.overview())
+    return render_template("guests.html", page="guests", ov=guests.overview(request.args.get("sort") or "trend"),
+                           trends=yt_trends.status(), trends_cfg=yt_trends.settings())
 
 
 @app.route("/segments/<int:seg_id>/title-block")
@@ -554,6 +555,19 @@ def api_guests_classify():
         return jsonify({"error": f"phân nhóm lỗi: {e}"}), 500
 
 
+@app.route("/api/guests/trends", methods=["GET", "POST"])
+def api_guests_trends():
+    """YouTube search interest of every guest (Google Trends). POST starts a run ({"all": true}: re-measure all)."""
+    if request.method == "POST":
+        data = request.json or {}
+        if data.get("anchor") is not None:
+            for k in ("anchor", "geo", "time"):
+                if str(data.get(k) or "").strip():
+                    db.set_setting(f"trends_{k}", str(data[k]).strip())
+        return jsonify(yt_trends.start(force=bool(data.get("all"))))
+    return jsonify(yt_trends.status())
+
+
 @app.route("/api/guests/<int:guest_id>", methods=["POST"])
 def api_guest_update(guest_id):
     """Group picked by hand: {"group", "also": [...], "expertise"}; Claude never overwrites it."""
@@ -631,6 +645,15 @@ def api_run_episode(episode_id):
         return jsonify({"error": "pipeline chưa sẵn sàng"}), 503
     data = request.json or {}
     return jsonify(orch.enqueue_episode(episode_id.upper(), from_stage=data.get("from_stage"), force=data.get("force", False)))
+
+
+@app.route("/api/episodes/<episode_id>/cut", methods=["POST"])
+def api_cut_episode(episode_id):
+    """{"segment_ids": [...]} cuts those segments (and their hooks) from the Full video. Nothing is cut automatically."""
+    orch = orchestrator()
+    if not orch:
+        return jsonify({"error": "pipeline chưa sẵn sàng"}), 503
+    return jsonify(orch.enqueue_cut(episode_id.upper(), (request.json or {}).get("segment_ids") or []))
 
 
 @app.route("/api/episodes/<episode_id>/zoom", methods=["POST"])

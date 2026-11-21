@@ -173,6 +173,10 @@ DEFAULT_SETTINGS = {
     "thumb_image_quality": "high",  # low | medium | high (high measured $0.042 for one 2:3 image, 2026-10-22)
     "claude_model_groups": "opus",   # "Phân nhóm bằng Claude" on the Khách mời page (user's choice: opus)
     "claude_effort_groups": "medium",
+    # "Đo độ tìm kiếm YouTube" on the Khách mời page (studio/yt_trends.py, Google Trends · YouTube Search)
+    "trends_anchor": "Graham Hancock",   # reference term = 100; changing it re-measures every guest
+    "trends_geo": "US",                  # country code, or "world"
+    "trends_time": "today 12-m",         # Trends period: today 3-m | today 12-m | today 5-y
     "claude_model_topic": "sonnet",  # topic compilation from full episodes (reads many windows: cheaper model by default)
     "claude_effort_topic": "medium",
     "claude_model_topic_keywords": "haiku",   # one tiny call that proposes the filter keywords
@@ -196,6 +200,8 @@ DEFAULT_SETTINGS.update({
     "compile_pad_sec": "120",                 # ± seconds of transcript around every keyword hit
     "compile_max_scan_tokens": "700000",      # real input tokens; above it the windows with the fewest hits are dropped
     "compile_scan_parallel": "3",             # scan batches sent to Claude at the same time
+    "compile_batch_retries": "1",             # a scan batch whose answer cannot be read is asked again this many times
+    "compile_batch_on_fail": "skip",          # then: skip = drop that batch and go on, stop = fail the whole job
     # The scan reads the keyword tiers in order (1 core -> 2 near -> 3 wide) and stops before the next tier once the
     # candidate pool is this many times the requested length (0 = always read every tier)
     "compile_pool_factor": "1.5",

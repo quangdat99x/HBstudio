@@ -28,8 +28,19 @@ def episode_clip_folder(ep: dict) -> Path:
     return paths.clips_dir() / cutter_safe_stem(Path(ep["video_path"]).stem)
 
 
-def pending_segments(episode_id: str, folder: Path, repair: bool = False, repaired: list | None = None) -> list[dict]:
+def with_hooks(episode_id: str, segment_ids) -> set[int]:
+    """The picked segments plus the hooks of every picked highlight (a highlight is cut together with its hooks)."""
+    ids = {int(i) for i in segment_ids}
+    if ids:
+        ids |= {r["id"] for r in db.rows("SELECT id FROM segments WHERE episode_id=? AND kind='hook' AND parent_id IN (%s)"
+                                         % ",".join("?" * len(ids)), (episode_id, *ids))}
+    return ids
+
+
+def pending_segments(episode_id: str, folder: Path, repair: bool = False, repaired: list | None = None,
+                     segment_ids: set[int] | None = None) -> list[dict]:
     """Segments (highlights + hooks) that still need a clip; complete clips already on disk get linked.
+    `segment_ids` limits it to the segments the user asked to cut (None = every segment of the episode).
 
     A broken clip makes its segment pending. Only with repair=True, i.e. once the Cutter is idle and nothing is
     being written, the broken file goes to the Recycle Bin (its name is added to `repaired`) so it gets cut again.
@@ -38,6 +49,8 @@ def pending_segments(episode_id: str, folder: Path, repair: bool = False, repair
                    "AND status NOT IN ('archived') ORDER BY rank", (episode_id,))
     out = []
     for s in segs:
+        if segment_ids is not None and s["id"] not in segment_ids:
+            continue
         if s["clip_zoomed_path"] and media_ok(Path(s["clip_zoomed_path"])):
             continue                                       # zoomed already (original may be gone by setting)
         expected = folder / clip_filename(s["rank"], s["title"])
@@ -76,15 +89,16 @@ def wait_cutter_idle(base: str, progress_cb=None, stop_flag=None, timeout: int =
         time.sleep(5)
 
 
-def cut_episode(episode_id: str, progress_cb=None, stop_flag=None) -> dict:
+def cut_episode(episode_id: str, progress_cb=None, stop_flag=None, segment_ids: set[int] | None = None) -> dict:
+    """Cut the clips of the episode that are missing; `segment_ids` = only those segments (the "✂ Cắt" button)."""
     ep = db.row("SELECT * FROM episodes WHERE id=?", (episode_id,))
     if not ep or not ep.get("video_path") or not Path(ep["video_path"]).exists():
-        raise RuntimeError("không tìm thấy file video của tập")
+        raise RuntimeError("không tìm thấy file video gốc của tập (cần video Full để cắt)")
     folder = episode_clip_folder(ep)
     folder.mkdir(parents=True, exist_ok=True)
     with db.tx() as c:
         c.execute("UPDATE episodes SET clip_folder=?, updated_at=? WHERE id=?", (str(folder), now_iso(), episode_id))
-    if not pending_segments(episode_id, folder):              # read-only: the Cutter may still be writing a clip
+    if not pending_segments(episode_id, folder, segment_ids=segment_ids):   # read-only: the Cutter may still be writing
         return {"skipped": True, "folder": str(folder)}
 
     base = tools.ensure_tool("cutter")
@@ -92,7 +106,8 @@ def cut_episode(episode_id: str, progress_cb=None, stop_flag=None) -> dict:
     repaired: list[str] = []
     for attempt in range(4):
         wait_cutter_idle(base, progress_cb, stop_flag)
-        todo = pending_segments(episode_id, folder, repair=True, repaired=repaired)   # earlier job may have made some
+        todo = pending_segments(episode_id, folder, repair=True, repaired=repaired,   # earlier job may have made some
+                                segment_ids=segment_ids)
         if repaired and progress_cb:
             progress_cb(None, f"{len(repaired)} clip hỏng (ghi dở) đã bỏ vào Thùng rác, cắt lại: " + "; ".join(repaired)[:300])
         if not todo:

@@ -8,8 +8,9 @@ Bên trong luôn theo cùng một format, nên chép data giữa hai máy chỉ 
     <data_root>\\YouTube\\Full\\              video tập đầy đủ + <tên video>.transcript.json      (Studio)
     <data_root>\\YouTube\\Full\\<MÃ - Show>\\  như trên, chia theo show: video thả vào là tập của show đó (Studio)
     <data_root>\\YouTube\\Cutlists\\          cutlist_<TẬP>.json                                  (Studio)
-    <data_root>\\YouTube\\Clips\\<tập>\\      clip, bản zoom, thumbnail, _studio.json của tập     (Studio)
-    <data_root>\\YouTube\\Tong-hop\\          video tổng hợp                                      (Studio)
+    <data_root>\\YouTube\\Output\\Clips\\<tập>\\   clip (cắt khi bấm ✂ Cắt), bản zoom, nối hook, thumbnail, _studio.json (Studio)
+    <data_root>\\YouTube\\Output\\Tong-hop\\       video tổng hợp                                   (Studio)
+      Full + Cutlists là data gốc (giữ lại); Output là mọi video tool tạo ra, xoá được và làm lại được từ data gốc.
     <data_root>\\VideoLab\\creater-projects\\<dự án>\\   một dự án, có project.json              (Creater Vid)
 
 Không có file data_root.local.json: các tool dùng đường dẫn trong Cài đặt của chúng như trước.
@@ -28,7 +29,7 @@ LAYOUT = {
     "studio_media": ("YouTube",),
     "creater_projects": ("VideoLab", "creater-projects"),
 }
-STUDIO_SUBDIRS = ("Full", "Cutlists", "Clips", "Tong-hop")
+STUDIO_SUBDIRS = ("Full", "Cutlists", "Output/Clips", "Output/Tong-hop")
 
 
 def data_root() -> Path | None:

@@ -1,10 +1,11 @@
 """Data that moves between machines: same folder layout everywhere, paths that follow the media root, and what only the
 database knew travelling with the clips.
 
-1. rebase_text / relocate_db: every path the database stores under some media root (`...\\YouTube\\Full|Cutlists|Clips|
-   Tong-hop|_old\\...`) is rewritten to the media root of this machine. Runs at startup: moving the data folder or
+1. rebase_text / relocate_db: every path the database stores under some media root (`...\\YouTube\\Full|Cutlists|Output|
+   _old\\...`) is rewritten to the media root of this machine, and paths of the old layout (`Clips\\`, `Tong-hop\\`
+   straight in the media root) to `Output\\Clips|Tong-hop`. Runs at startup: moving the data folder or
    changing drives needs nothing else.
-2. _studio.json in each episode folder (Clips\\<episode>\\): the episode, its segments (status, edited titles and
+2. _studio.json in each episode folder (Output\\Clips\\<episode>\\): the episode, its segments (status, edited titles and
    summaries, analyses) and its "Viết Title" / thumbnail runs, written whenever they change. A machine that receives the
    folder imports it (union: what it has stays, what it lacks is added, a status only moves forward).
 3. DataIndexer: watches Cutlists\\, Clips\\ and the transcripts in Full\\ and indexes whatever gets copied in once it
@@ -30,24 +31,39 @@ FORMAT = 1
 MACHINE = os.environ.get("COMPUTERNAME") or "may-nay"
 
 # ---------------------------------------------------------------- 1. paths that follow the media root
-_LAYOUT = r"(?:Full|Cutlists|Clips|Tong-hop|_old)"
+_LAYOUT = r"(?:Full|Cutlists|Output|Clips|Tong-hop|_old)"
 # a drive path whose folder right before the layout folder is "YouTube"; sep = \\ (JSON-escaped), \ or /
 _RX_MEDIA = re.compile(
     r"(?<![A-Za-z0-9_])(?P<pre>[A-Za-z]:(?P<sep>\\\\|\\|/)[^\"\r\n\t:*?<>|`]*?YouTube)(?=(?P=sep)" + _LAYOUT
     + r"(?:\\\\|\\|/|\"|$))", re.I)
+_LEGACY_OUT = (paths.CLIPS, paths.TONGHOP)     # sat in the media root before 2026-11-22, now in Output\
+
+
+def _legacy_to_output(text: str, new: str) -> str:
+    """<media root>\\Clips|Tong-hop\\... (old layout) -> <media root>\\Output\\Clips|Tong-hop\\..."""
+    for sep in ("\\\\", "\\", "/"):
+        r = new.replace("\\", sep)
+        rx = re.compile(re.escape(r + sep) + r"(?P<d>" + "|".join(re.escape(d) for d in _LEGACY_OUT) + r")"
+                        r"(?=\\\\|\\|/|\"|$)", re.I)
+        text = rx.sub(lambda m: r + sep + paths.OUTPUT + sep + m.group("d"), text)
+    return text
 
 
 def rebase_text(text, root=None):
-    """Rewrite media-root prefixes of other machines / old drives to this machine's media root. Non-strings pass through."""
-    if not isinstance(text, str) or "youtube" not in text.lower():
+    """Rewrite media-root prefixes of other machines / old drives to this machine's media root, and paths of the old
+    layout (Clips\\, Tong-hop\\ straight in the media root) into Output\\. Non-strings pass through."""
+    if not isinstance(text, str):
         return text
     new = str(root or paths.root()).rstrip("\\/")
-
-    def sub(m):
-        sep, pre = m.group("sep"), m.group("pre")
-        target = new.replace("\\", "/") if sep == "/" else new.replace("\\", sep)
-        return pre if pre.lower() == target.lower() else target
-    return _RX_MEDIA.sub(sub, text)
+    if "youtube" in text.lower():
+        def sub(m):
+            sep, pre = m.group("sep"), m.group("pre")
+            target = new.replace("\\", "/") if sep == "/" else new.replace("\\", sep)
+            return pre if pre.lower() == target.lower() else target
+        text = _RX_MEDIA.sub(sub, text)
+    if any(d.lower() in text.lower() for d in _LEGACY_OUT):
+        text = _legacy_to_output(text, new)
+    return text
 
 
 def rebase_obj(obj, root=None):
@@ -282,6 +298,8 @@ def import_sidecar(folder: Path, fresh_since: str | None = None) -> dict:
             if mine is None:
                 row.update(episode_id=ep_id, created_at=row.get("created_at") or now, updated_at=now)
                 row["title"] = row.get("title") or "clip"
+                if row.get("status") in ("cut", "zoomed"):         # set again when the clip folder is linked
+                    row["status"] = "selected"
                 cols = list(row)
                 try:
                     c.execute(f"INSERT INTO segments({', '.join(cols)}) VALUES({', '.join('?' * len(cols))})",
@@ -299,7 +317,9 @@ def import_sidecar(folder: Path, fresh_since: str | None = None) -> dict:
                     continue
                 if mine.get(col) in (None, "") or (fresh and col in SEG_EDITABLE and mine.get(col) != v):
                     upd[col] = v
-            if s.get("status") and _rank(STATUS_ORDER, s["status"]) > _rank(STATUS_ORDER, mine.get("status")):
+            # cut / zoomed follow the clip files on this machine (ingest links them), never the other machine's word
+            if s.get("status") and s["status"] not in ("cut", "zoomed") and \
+                    _rank(STATUS_ORDER, s["status"]) > _rank(STATUS_ORDER, mine.get("status")):
                 upd["status"] = s["status"]
             if upd:
                 c.execute(f"UPDATE segments SET {', '.join(x + '=?' for x in upd)}, updated_at=? WHERE id=?",

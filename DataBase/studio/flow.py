@@ -26,10 +26,10 @@ NODES = [
                 ("max_segments", "Số đoạn tối đa", "number"), ("select_retry", "Số lần thử lại", "number"),
                 ("claude_fallback_model", "Model dự phòng", "text")]},
     {"id": "review", "label": "Duyệt cutlist", "icon": "✋", "x": 700, "y": 160, "job": None, "states": ["reviewing"],
-     "gate": "review_gate", "desc": "Cổng duyệt tay trước khi cắt. Tắt thì đi thẳng sang cắt.",
+     "gate": "review_gate", "desc": "Cổng duyệt tay cutlist trước khi vào kho. Tắt thì đi thẳng vào kho.",
      "fields": [("review_gate", "Bật cổng duyệt", "bool")]},
-    {"id": "cut", "label": "Cắt clip", "icon": "✂️", "x": 920, "y": 160, "job": "cut", "states": ["selected", "cutting"],
-     "desc": "Video Cutter cắt các đoạn trong cutlist.",
+    {"id": "cut", "label": "Cắt clip", "icon": "✂️", "x": 920, "y": 380, "job": "cut", "states": ["cutting"], "branch": True,
+     "desc": "Không tự chạy: bấm ✂ Cắt (hoặc 🔍 Zoom) ở đoạn trên trang tập thì Video Cutter cắt đúng đoạn đó từ video Full.",
      "fields": []},
     {"id": "zoom", "label": "Zoom", "icon": "🔍", "x": 1140, "y": 60, "job": "zoom", "states": ["zooming"],
      "gate": "auto_zoom", "desc": "Podcast Zoom bám người đang nói. Tắt tự động thì chỉ zoom đoạn bạn chọn.",
@@ -59,6 +59,8 @@ NODES = [
                 ("claude_model_compile_title", "Model viết title", MODELS), ("claude_effort_compile_title", "Effort viết title", EFFORTS),
                 ("compile_max_scan_tokens", "Ngân sách token quét", "number"),
                 ("compile_scan_parallel", "Số lô quét song song", "number"),
+                ("compile_batch_retries", "Số lần hỏi lại khi một lô lỗi", "number"),
+                ("compile_batch_on_fail", "Lô vẫn lỗi sau khi hỏi lại (skip = bỏ qua lô, stop = dừng cả job)", ["skip", "stop"]),
                 ("compile_pool_factor", "Dừng mở rộng tầng khi kho ứng viên ≥ N × thời lượng (0 = quét hết)", "number"),
                 ("compile_require_zoom", "Bắt buộc clip đã zoom", "bool")]},
     {"id": "docext", "label": "Phim tài liệu", "icon": "📽️", "x": 1580, "y": 220, "job": None, "states": [], "branch": True,
@@ -66,12 +68,12 @@ NODES = [
      "fields": [("docext_target_min", "Độ dài mặc định (phút)", "number"), ("docext_budget_usd", "Ngân sách (USD)", "text")]},
 ]
 
-EDGES = [("intake", "transcribe"), ("transcribe", "select"), ("select", "review"), ("review", "cut"),
-         ("cut", "zoom"), ("cut", "index"), ("zoom", "index"), ("index", "ready"),
+EDGES = [("intake", "transcribe"), ("transcribe", "select"), ("select", "review"), ("review", "index"),
+         ("zoom", "index"), ("index", "ready"), ("ready", "cut"), ("cut", "zoom"),
          ("ready", "title"), ("title", "hookjoin"), ("ready", "compile"), ("ready", "docext")]
 
 # Stage of the orchestrator a node maps to, for "Chạy lại từ bước này".
-RUN_FROM = {"transcribe": "transcribe", "select": "select", "cut": "cut", "zoom": "zoom", "index": "index"}
+RUN_FROM = {"transcribe": "transcribe", "select": "select", "zoom": "zoom", "index": "index"}
 
 EDITABLE = {f[0] for n in NODES for f in n["fields"]}
 

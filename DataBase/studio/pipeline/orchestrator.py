@@ -1,6 +1,9 @@
 """Orchestrator: one worker thread runs each episode through the stage state machine.
 
-Stages: download -> transcribe -> select -> [review] -> cut -> index -> ready.
+Stages: download -> transcribe -> select -> [review] -> index -> ready.
+Cutting is not part of the automatic run (since 2026-11-22, to save disk: only the Full video and the cutlist are
+kept): the user picks the segments to cut on the episode page ("✂ Cắt") and they go through the `cut` lane
+(`enqueue_cut`). Zooming a segment that has no clip yet cuts it first.
 An episode of a `support` show (the supplementary podcast library, studio/podcasts.py) stops after transcribe: its
 transcript is what the compilations of the main shows read.
 Zoom is not part of the automatic run (unless the `auto_zoom` setting is on): the user picks the segments to
@@ -28,7 +31,7 @@ from . import cut as cut_stage
 from . import intake, select_ai, transcribe, zoom as zoom_stage
 
 log = logging.getLogger("studio.orchestrator")
-STAGES = ["transcribe", "select", "cut", "zoom", "index"]
+STAGES = ["transcribe", "select", "zoom", "index"]          # automatic run; "cut" only runs on request
 STAGE_VI = {"transcribe": "Transcript", "select": "Chọn nội dung", "cut": "Cắt clip", "zoom": "Zoom", "index": "Lập chỉ mục"}
 STAGE_RUNNING = {"transcribe": "transcribing", "select": "selecting", "cut": "cutting", "zoom": "zooming", "index": "indexing"}
 LANES = ("gpu", "claude", "cut", "light")
@@ -79,7 +82,7 @@ def _zoom_ids(raw: str) -> list[int] | None:
 def _item_step(item: dict | None) -> str | None:
     if not item:
         return None
-    return "zoom" if item["kind"] == "zoom" else item["stages"][item["idx"]]
+    return item["kind"] if item["kind"] in ("zoom", "cut") else item["stages"][item["idx"]]
 
 
 def _cutlist_reusable(episode_id: str) -> bool:
@@ -123,13 +126,16 @@ class Orchestrator:
 
     def _resume(self) -> None:
         """Episodes left mid-pipeline by a previous run continue where they were."""
-        active = ("downloading", "transcribing", "selecting", "cutting", "indexing")
+        active = ("downloading", "transcribing", "selecting", "indexing")
         for r in db.rows("SELECT id FROM episodes WHERE stage IN (%s)" % ",".join("?" * len(active)), active):
             self._submit(r["id"])
         # A manual zoom cut short by the restart continues with the clips not zoomed yet, no Claude call involved.
         for r in db.rows("SELECT id, pending_zoom FROM episodes WHERE pending_zoom IS NOT NULL"):
             self._push("gpu", {"ep": r["id"], "kind": "zoom", "segment_ids": _zoom_ids(r["pending_zoom"])})
         with db.tx() as c:
+            c.execute("UPDATE episodes SET stage='ready', stage_error=?, updated_at=? WHERE stage='cutting'",
+                      ("cắt clip bị ngắt vì Studio khởi động lại: chọn lại đoạn rồi bấm ✂ Cắt (clip đã cắt xong được giữ)",
+                       now_iso()))
             c.execute("UPDATE episodes SET stage='ready', stage_error=?, updated_at=? WHERE stage='zooming' AND pending_zoom IS NULL",
                       ("zoom bị ngắt vì Studio khởi động lại: chọn lại đoạn rồi bấm Zoom (đoạn đã zoom xong được giữ)", now_iso()))
         with db.tx() as c:
@@ -160,6 +166,8 @@ class Orchestrator:
         """The lane of the item's next step: `light` when that step will only find its output already there."""
         if item["kind"] == "zoom":
             return "gpu"
+        if item["kind"] == "cut":
+            return "cut"
         stage = item["stages"][item["idx"]]
         lane = STAGE_LANE[stage]
         try:
@@ -168,9 +176,6 @@ class Orchestrator:
             if stage == "transcribe" and video and video.exists() and transcribe.transcript_ready(video):
                 return "light"
             if stage == "select" and not item["force"] and _cutlist_reusable(item["ep"]):
-                return "light"
-            if stage == "cut" and video and video.exists() and \
-                    not cut_stage.pending_segments(item["ep"], cut_stage.episode_clip_folder(ep)):
                 return "light"
         except Exception:  # noqa: BLE001
             log.exception("lane check for %s/%s", item["ep"], stage)
@@ -225,10 +230,19 @@ class Orchestrator:
                 return {"error": "chưa chọn đoạn nào"}
             ids |= {r["id"] for r in db.rows("SELECT id FROM segments WHERE episode_id=? AND kind='hook' AND parent_id IN (%s)"
                                              % ",".join("?" * len(ids)), (episode_id, *ids))}
+        if ids is not None:                                # picked segments without a clip get cut first
+            ep = db.row("SELECT * FROM episodes WHERE id=?", (episode_id,)) or {}
+            uncut = {s["id"] for s in cut_stage.pending_segments(episode_id, cut_stage.episode_clip_folder(ep),
+                                                                 segment_ids=ids)} if ep.get("video_path") else set()
+            if uncut:
+                res = self.enqueue_cut(episode_id, sorted(uncut), then_zoom=sorted(ids))
+                if res.get("error"):
+                    return res
+                return {**res, "message": res["message"] + ", cắt xong sẽ tự zoom"}
         todo = zoom_stage.pending_segments(episode_id, ids)
         if not todo:
             self._forget_zoom(episode_id)
-            return {"message": "các đoạn đã chọn đều đã có bản zoom, hoặc chưa có clip (cắt xong mới zoom được)"}
+            return {"message": "các đoạn đã chọn đều đã có bản zoom, hoặc chưa có clip (bấm ✂ Cắt trước)"}
         self._remember_zoom(episode_id, ids)
         with self.cv:
             gpu = self.lanes["gpu"]
@@ -244,6 +258,40 @@ class Orchestrator:
         return {"message": f"đã xếp zoom {len(todo)} clip của {episode_id}" + (f", chờ {ahead} việc GPU trước" if ahead else ", bắt đầu ngay"),
                 "clips": len(todo), "queue": self._waiting()}
 
+    def enqueue_cut(self, episode_id: str, segment_ids: list[int], then_zoom: list[int] | None = None) -> dict:
+        """Cut only the picked segments (a highlight brings its hooks) from the Full video, in the `cut` lane.
+        then_zoom: segment ids to send to zoom once the cut is over (the Zoom button on a segment not cut yet)."""
+        ep = db.row("SELECT * FROM episodes WHERE id=?", (episode_id,))
+        if not ep:
+            return {"error": f"không có tập {episode_id}"}
+        if not ep.get("video_path") or not Path(ep["video_path"]).exists():
+            return {"error": f"{episode_id} không còn video gốc trong Full: không cắt được. Thả lại video vào Full rồi bấm Cắt."}
+        ids = cut_stage.with_hooks(episode_id, segment_ids or [])
+        if not ids:
+            return {"error": "chưa chọn đoạn nào"}
+        todo = cut_stage.pending_segments(episode_id, cut_stage.episode_clip_folder(ep), segment_ids=ids)
+        if not todo:
+            if then_zoom:
+                return self.enqueue_zoom(episode_id, then_zoom)
+            return {"message": "các đoạn đã chọn đều đã có clip"}
+        with self.cv:
+            lane = self.lanes["cut"]
+            for o in lane:
+                if o["ep"] == episode_id and o["kind"] == "cut":
+                    o["segment_ids"] = sorted(set(o["segment_ids"]) | ids)
+                    if then_zoom:
+                        o["then_zoom"] = sorted(set(o.get("then_zoom") or []) | set(then_zoom))
+                    return {"message": f"đã gộp vào lệnh cắt đang chờ của {episode_id}", "queue": len(lane)}
+            lane.append({"ep": episode_id, "kind": "cut", "segment_ids": sorted(ids),
+                         "then_zoom": sorted(then_zoom) if then_zoom else None})
+            ahead = len(lane) - 1 + (1 if self.running["cut"] else 0)
+            self.cv.notify_all()
+        with db.tx() as c:
+            c.execute("UPDATE episodes SET stage_error=NULL, updated_at=? WHERE id=?", (now_iso(), episode_id))
+        return {"message": f"đã xếp cắt {len(todo)} clip của {episode_id}"
+                           + (f", chờ {ahead} lệnh cắt trước" if ahead else ", bắt đầu ngay"),
+                "clips": len(todo), "queue": self._waiting()}
+
     def approve(self, episode_id: str) -> dict:
         ep = db.row("SELECT stage FROM episodes WHERE id=?", (episode_id,))
         if not ep:
@@ -253,7 +301,7 @@ class Orchestrator:
         with db.tx() as c:
             c.execute("UPDATE episodes SET stage='selected', updated_at=? WHERE id=?", (now_iso(), episode_id))
         notify.resolve(f"ep-review:{episode_id}")
-        return self.enqueue_episode(episode_id, from_stage="cut")
+        return self.enqueue_episode(episode_id, from_stage="index")
 
     def intake_file(self, path: Path, podcast_id: str | None = None) -> dict:
         """Register a video and run it. podcast_id (picked on the Queue page) puts it into that show even when no file
@@ -391,6 +439,8 @@ class Orchestrator:
             try:
                 if item["kind"] == "zoom":
                     self.run_zoom(episode_id, item.get("segment_ids"))
+                elif item["kind"] == "cut":
+                    self.run_cut(episode_id, item["segment_ids"], item.get("then_zoom"))
                 else:
                     nxt = self._run_step(item)
                     if nxt is not None:
@@ -489,6 +539,37 @@ class Orchestrator:
         self._job_update(job_id, 100, "không còn clip nào cần zoom" if skipped else f"zoom xong {res.get('zoomed', 0)} clip",
                          status="skipped" if skipped else "done")
         self._set_stage(episode_id, back)
+
+    def run_cut(self, episode_id: str, segment_ids: list[int], then_zoom: list[int] | None = None) -> None:
+        """Manual cut: the episode shows `cutting` meanwhile, then goes back to the stage it had."""
+        ep = db.row("SELECT stage FROM episodes WHERE id=?", (episode_id,))
+        if not ep:
+            return
+        back = ep["stage"] if ep["stage"] and ep["stage"] != "cutting" else "ready"
+        log.info("=== cut %s (%d segments) ===", episode_id, len(segment_ids))
+        job_id = self._job(episode_id, "cut", "running")
+        self._set_stage(episode_id, "cutting")
+        try:
+            res = cut_stage.cut_episode(episode_id, progress_cb=lambda p, m: self._job_update(job_id, p, m),
+                                        stop_flag=lambda: episode_id in self.stop_requested,
+                                        segment_ids=set(segment_ids))
+        except Exception as e:  # noqa: BLE001
+            log.error("cut failed for %s: %s", episode_id, e)
+            self._job_update(job_id, None, None, status="failed", error=str(e)[:2000])
+            if episode_id not in self.stop_requested:
+                notify.notify("error", f"Cắt clip lỗi: {ep_label(episode_id)}", str(e), ep_link(episode_id))
+            self._set_stage(episode_id, back, str(e)[:1000])
+            return
+        skipped = res.get("skipped")
+        self._job_update(job_id, 100, res.get("summary") or
+                         ("các đoạn đã có clip" if skipped else f"cắt xong {res.get('cut', 0)} clip"),
+                         status="skipped" if skipped else "done")
+        self._set_stage(episode_id, back)
+        if not skipped:
+            notify.notify("done", f"Cắt clip xong: {ep_label(episode_id)}", f"đã cắt {res.get('cut', 0)} clip",
+                          ep_link(episode_id))
+        if then_zoom and episode_id not in self.stop_requested:
+            self.enqueue_zoom(episode_id, then_zoom)
 
     def _delete_source(self, episode_id: str) -> None:
         """Free disk space: once every highlight/hook has its clip on disk, delete the full source video for good."""

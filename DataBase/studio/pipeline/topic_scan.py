@@ -223,7 +223,7 @@ def _parse_json(text: str) -> list[dict]:
     a, b = raw.find("["), raw.rfind("]")
     if a < 0 or b < a:
         raise ValueError("Claude không trả về mảng JSON")
-    data = json.loads(raw[a:b + 1])
+    data = json.loads(raw[a:b + 1], strict=False)    # Claude sometimes leaves a raw tab/newline inside a string
     return [d for d in data if isinstance(d, dict)]
 
 
