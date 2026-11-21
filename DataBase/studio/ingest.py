@@ -95,7 +95,8 @@ def _episode_from_cutlist(data: dict, path: Path, root: Path) -> dict:
     eid_raw = str(ep.get("id") or "").strip()
     info = parse_episode_id(eid_raw)
     if info is None:
-        m = re.search(r"cutlist_([A-Za-z][A-Za-z0-9]*-\d+)", path.name)
+        from .podcasts import EPISODE_ID_PATTERN
+        m = re.search(r"cutlist_(" + EPISODE_ID_PATTERN + r")(?![\d-])", path.name)
         info = parse_episode_id(m.group(1)) if m else None
     if info is None:
         raise ValueError(f"cannot determine episode id from {path.name} (episode.id={eid_raw!r})")

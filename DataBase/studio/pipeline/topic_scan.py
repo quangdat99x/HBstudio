@@ -23,9 +23,17 @@ from . import claude_runner, tools
 from .cut import wait_cutter_idle
 
 log = logging.getLogger("studio.topic_scan")
-CHARS_PER_TOKEN = 4
-BATCH_TOKENS = 60_000          # transcript tokens per Claude call
-PROMPT_OVERHEAD = 1_500        # instructions per call
+# Real input tokens of a scan call, fitted on the logs of compile jobs 25-26 (29 calls, error < 2%):
+#   0.295 per character of speech + 9.8 per "[hh:mm:ss]" stamp line + ~8600 per call (system prompt, instructions).
+# A stamp costs as much as ~33 characters of speech, so lines are grouped into blocks (BLOCK_*) with one stamp each.
+TOKENS_PER_CHAR = 0.295
+TOKENS_PER_STAMP = 9.8
+TOKENS_PER_WINDOW = 45         # the <window ...> tag
+PROMPT_OVERHEAD = 8_600        # per call
+BATCH_TOKENS = 90_000          # real input tokens per Claude call (the old 60k estimate was ~100k real)
+BLOCK_MIN_SEC = 8              # a block closes at the first sentence end after this many seconds...
+BLOCK_MAX_SEC = 20             # ...or here at the latest, or at a gap in the transcript
+SCAN_ENV = {"DISABLE_PROMPT_CACHING": "1"}   # every batch is read once: writing it to the cache only costs +25%
 OUT_DIR_NAME = "_tong-hop"
 
 _threads: dict[int, threading.Thread] = {}
@@ -93,11 +101,49 @@ def find_windows(keywords: list[str], pad_sec: float = 120, episode_ids: list[st
     return out
 
 
+def _blocks(w: dict) -> list[tuple[float, float, str]]:
+    """Transcript lines of the window grouped into 8-20 s blocks [(start, end, text)], cut at sentence ends,
+    cached on the window. Claude sees one stamp per block; _snap() maps its times back to block edges."""
+    if "_blocks" not in w:
+        out, cur = [], []
+        for ln in w["lines"]:
+            if cur and (ln[0] - cur[-1][1] > 3 or ln[0] - cur[0][0] >= BLOCK_MAX_SEC):
+                out.append(cur)
+                cur = []
+            cur.append(ln)
+            if cur[-1][1] - cur[0][0] >= BLOCK_MIN_SEC and cur[-1][2].rstrip().endswith((".", "?", "!")):
+                out.append(cur)
+                cur = []
+        if cur:
+            out.append(cur)
+        w["_blocks"] = [(b[0][0], max(b[-1][1], b[-1][0]), " ".join(t.strip() for _, _, t in b if t.strip()))
+                        for b in out]
+    return w["_blocks"]
+
+
 def _window_text(w: dict) -> str:
-    body = "\n".join(f"[{sec_to_hms(s)}] {t.strip()}" for s, _, t in w["lines"])
+    body = "\n".join(f"[{sec_to_hms(s)}] {t}" for s, _, t in _blocks(w))
     show = str(w.get("show") or "").replace('"', "'")
     return (f'<window episode="{w["episode_id"]}" show="{show}" from="{sec_to_hms(w["start"])}" '
             f'to="{sec_to_hms(w["end"])}">\n{body}\n</window>')
+
+
+def window_tokens(w: dict) -> int:
+    """Real input tokens of the window in a scan prompt (see TOKENS_PER_*)."""
+    bl = _blocks(w)
+    return int(sum(len(t) for _, _, t in bl) * TOKENS_PER_CHAR + len(bl) * TOKENS_PER_STAMP + TOKENS_PER_WINDOW)
+
+
+def scan_tokens(wins: list[dict]) -> int:
+    """Real input tokens of scanning these windows, call overhead included."""
+    return sum(window_tokens(w) for w in wins) + len(_batches(wins)) * PROMPT_OVERHEAD
+
+
+STAMP_RULES = [
+    "- Mỗi dòng transcript là một khúc ~8-20 giây, mốc [hh:mm:ss] là lúc khúc đó BẮT ĐẦU.",
+    "- start = mốc của khúc đầu tiên, end = mốc của khúc CUỐI CÙNG thuộc đoạn (đoạn kết thúc ở cuối khúc đó). "
+    "Chép mốc nguyên văn từ transcript.",
+]
 
 
 def _pods(podcast_id: str | None) -> list[str] | None:
@@ -108,9 +154,8 @@ def _pods(podcast_id: str | None) -> list[str] | None:
 def estimate(keywords: list[str], pad_sec: float = 120, episode_ids: list[str] | None = None,
              podcast_id: str | None = None) -> dict:
     wins = find_windows(keywords, pad_sec, episode_ids, _pods(podcast_id))
-    chars = sum(len(_window_text(w)) for w in wins)
-    tokens = chars // CHARS_PER_TOKEN
-    batches = max(1, -(-tokens // BATCH_TOKENS)) if wins else 0
+    batches = len(_batches(wins))
+    tokens = sum(window_tokens(w) for w in wins)
     pods = _pods(podcast_id)
     if pods:
         total_chars = db.scalar("SELECT COALESCE(SUM(LENGTH(t.text)),0) FROM transcript_lines t JOIN episodes e "
@@ -123,7 +168,7 @@ def estimate(keywords: list[str], pad_sec: float = 120, episode_ids: list[str] |
     return {"episodes": len(per_ep), "windows": len(wins), "hits": sum(w["hits"] for w in wins),
             "minutes": round(sum(w["end"] - w["start"] for w in wins) / 60),
             "tokens": tokens + batches * PROMPT_OVERHEAD, "batches": batches,
-            "full_tokens": total_chars // CHARS_PER_TOKEN,
+            "full_tokens": int(total_chars * TOKENS_PER_CHAR),
             "per_episode": sorted(per_ep.items(), key=lambda x: -x[1])}
 
 
@@ -154,12 +199,12 @@ def suggest_keywords(topic: str, podcast_id: str | None = None) -> dict:
 def _prompt(topic: str, batch: list[dict], podcast_id: str | None = None) -> str:
     return "\n".join([
         f"Bạn đang chọn nguyên liệu cho một video TỔNG HỢP nhiều tập {_shows(podcast_id)} theo chủ đề: «{topic}».",
-        "Dưới đây là các vùng transcript (đã lọc sẵn bằng từ khoá, mỗi dòng có mốc [hh:mm:ss] tính từ đầu tập).",
+        "Dưới đây là các vùng transcript (đã lọc sẵn bằng từ khoá, mốc [hh:mm:ss] tính từ đầu tập).",
         "",
         "Nhiệm vụ: chọn mọi đoạn THẬT SỰ nói về chủ đề, đáng xem, đứng một mình vẫn hiểu được (người xem không "
         "cần nghe đoạn trước). Bỏ đoạn chỉ nhắc lướt qua từ khoá, đùa vu vơ, quảng cáo.",
-        "- Mỗi đoạn dài 40 giây đến 8 phút. Bắt đầu ở dòng mở đầu ý (câu hỏi hoặc câu dẫn), kết thúc ở dòng chốt ý.",
-        "- start = mốc của dòng đầu tiên, end = mốc của dòng CUỐI CÙNG thuộc đoạn. Chép mốc nguyên văn từ transcript.",
+        "- Mỗi đoạn dài 40 giây đến 8 phút. Bắt đầu ở khúc mở đầu ý (câu hỏi hoặc câu dẫn), kết thúc ở khúc chốt ý.",
+        *STAMP_RULES,
         "- Không chọn hai đoạn chồng nhau trong cùng một tập.",
         "- score 1-10: độ hấp dẫn với người xem YouTube Mỹ + mức độ đúng chủ đề.",
         "",
@@ -185,8 +230,8 @@ def _parse_json(text: str) -> list[dict]:
 def _batches(wins: list[dict]) -> list[list[dict]]:
     out, cur, size = [], [], 0
     for w in wins:
-        t = len(_window_text(w)) // CHARS_PER_TOKEN
-        if cur and size + t > BATCH_TOKENS:
+        t = window_tokens(w)
+        if cur and size + t > BATCH_TOKENS - PROMPT_OVERHEAD:
             out.append(cur)
             cur, size = [], 0
         cur.append(w)
@@ -202,7 +247,8 @@ def _hms(v) -> float:
 
 
 def _snap(item: dict, wins: list[dict]) -> dict | None:
-    """Clamp the passage to the window it came from and to whole transcript lines."""
+    """Clamp the passage to the window it came from and to whole blocks (start of the first block Claude named,
+    end of the last one), i.e. whole transcript lines."""
     ep = str(item.get("episode_id") or "").upper()
     try:
         s, e = _hms(item.get("start")), _hms(item.get("end"))
@@ -211,9 +257,9 @@ def _snap(item: dict, wins: list[dict]) -> dict | None:
     cands = [w for w in wins if w["episode_id"] == ep and w["start"] - 2 <= s <= w["end"] + 2]
     if not cands or e <= s:
         return None
-    lines = cands[0]["lines"]
-    first = min(lines, key=lambda ln: abs(ln[0] - s))
-    last = min((ln for ln in lines if ln[0] >= first[0]), key=lambda ln: abs(ln[0] - e))
+    blocks = _blocks(cands[0])
+    first = min(blocks, key=lambda b: abs(b[0] - s))
+    last = min((b for b in blocks if b[0] >= first[0]), key=lambda b: abs(b[0] - e))
     start, end = first[0], max(last[1], last[0] + 1)
     if end - start < 15:
         return None
@@ -307,7 +353,7 @@ def _run_scan(scan_id: int) -> None:
             res = claude_runner.run(_prompt(sc["topic"], batch, sc.get("podcast_id")), cwd=config.BASE_DIR, tools="", isolated=True,
                                     max_turns=2, timeout=3600, permission_mode="dontAsk", model=sc["model"] or None,
                                     effort=sc["effort"] or None, log_path=work / f"batch_{i}.jsonl",
-                                    stop_flag=lambda: scan_id in _stop)
+                                    stop_flag=lambda: scan_id in _stop, env_extra=SCAN_ENV)
             runs.append(res)
             (work / f"batch_{i}.md").write_text(res.get("text") or "", encoding="utf-8")
             if not res.get("ok"):

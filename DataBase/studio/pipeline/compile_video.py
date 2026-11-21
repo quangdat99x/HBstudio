@@ -1,10 +1,17 @@
 """Video tổng hợp: one highlight the user picked becomes the opening of a long compilation on the same topic.
 
-1. topic    : Claude reads the seed highlight (title, summary, transcript) and names the topic + English filter keywords.
-2. scan     : the keyword filter of topic_scan runs over EVERY full transcript (free, local), Claude reads only the
-              windows around the hits (in batches, no tools) and returns self-contained passages on the topic.
-3. arrange  : Claude builds the arc. The seed is clip 1, the related passages follow as an escalating story, total
-              length ≈ the duration the user asked for (30, 60, 90 min...). It writes the narration in English as
+PRIORITY TIERS: everything is anchored on the seed's core keyword (segments.core_keyword). Tier 1 = passages on the
+core keyword itself, tier 2 = the near topic around it, tier 3 = wider topics the narration can branch out to.
+The scan reads tier 1 first and widens tier by tier; the arc puts tier 1 right after the seed and widens towards the end.
+
+1. topic    : Claude reads the seed highlight (title, summary, transcript, core keyword) and names the topic + English
+              filter keywords in three tiers (core / near / wide).
+2. scan     : the keyword filter of topic_scan runs over EVERY full transcript (free, local); every window gets the tier
+              of the closest keyword it matches. Claude reads the windows tier by tier (in batches, no tools) and returns
+              self-contained passages, each with its own tier read from the content; the scan stops widening once the
+              pool is compile_pool_factor × the requested length.
+3. arrange  : Claude builds the arc. The seed is clip 1, then tier 1, tier 2, tier 3 clips (escalating inside each
+              tier), total length ≈ the duration the user asked for (30, 60, 90 min...). It writes the narration in English as
               ElevenLabs v3 prompts (audio tags): an intro after the seed clip, one bridge between every pair of
               clips, a short outro. The job stops at "review": the user edits text, drops or adds clips.
 4. build    : narration through Creater Vid's gen.py (its ElevenLabs key and English voice). Every clip is a ZOOMED
@@ -22,6 +29,7 @@ import re
 import shutil
 import subprocess
 import threading
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
 from .. import config, db, paths, podcasts
@@ -43,6 +51,54 @@ _NO_WIN = 0x08000000 if hasattr(subprocess, "CREATE_NO_WINDOW") else 0
 _threads: dict[int, threading.Thread] = {}
 _stop: set[int] = set()
 _encoder: list[str] | None = None
+
+TIERS = {1: "lõi", 2: "gần", 3: "mở rộng"}
+_TIER_KEYS = {1: "keywords_core", 2: "keywords_near", 3: "keywords_wide"}
+
+
+# ---------------------------------------------------------------- priority tiers
+def keyword_tiers(job: dict) -> dict[int, list[str]]:
+    """{1: [...], 2: [...], 3: [...]} of the job; {0: every keyword} for a job without tiers (old job, or the user
+    rescanned with one plain keyword list)."""
+    try:
+        raw = json.loads(job.get("keyword_tiers") or "null")
+    except ValueError:
+        raw = None
+    tiers = {}
+    if isinstance(raw, dict):
+        for k, v in raw.items():
+            kws = topic_scan.parse_keywords(", ".join(map(str, v)) if isinstance(v, list) else str(v or ""))
+            if str(k) in ("1", "2", "3") and kws:
+                tiers[int(k)] = kws
+    if tiers:
+        return dict(sorted(tiers.items()))
+    kws = topic_scan.parse_keywords(job.get("keywords") or "")
+    return {0: kws} if kws else {}
+
+
+def _save_tiers(job_id: int, tiers: dict[int, list[str]]) -> None:
+    """Store the tiers (deduplicated: a keyword stays in its closest tier) and the flat list the scan filters with."""
+    seen, clean = set(), {}
+    for t in sorted(tiers):
+        kws = [k for k in tiers[t] if k.lower() not in seen and not seen.add(k.lower())]
+        if kws:
+            clean[t] = kws
+    if set(clean) <= {0}:
+        _set(job_id, keyword_tiers=None, keywords=", ".join(clean.get(0, [])))
+    else:
+        _set(job_id, keyword_tiers=json.dumps({str(t): v for t, v in clean.items() if t}, ensure_ascii=False),
+             keywords=", ".join(k for t in clean for k in clean[t]))
+
+
+def _tier(v, default: int | None = None) -> int | None:
+    try:
+        return min(3, max(1, int(v)))
+    except (TypeError, ValueError):
+        return default
+
+
+def core_keyword(job: dict, s: dict | None = None) -> str:
+    return (job.get("core_keyword") or (s or {}).get("core_keyword") or "").strip()
 
 
 # ---------------------------------------------------------------- small helpers
@@ -83,11 +139,13 @@ def _parse_obj(text: str) -> dict:
     return json.loads(raw[a:b + 1])
 
 
-def _claude(job_id: int, prompt: str, step: str, model: str, effort: str, runs: list) -> str:
+def _claude(job_id: int, prompt: str, step: str, model: str, effort: str, runs: list,
+            env_extra: dict | None = None, abort: threading.Event | None = None) -> str:
     work = work_dir(job_id)
     res = claude_runner.run(prompt, cwd=config.BASE_DIR, tools="", isolated=True, max_turns=2, timeout=3600,
                             permission_mode="dontAsk", model=model or None, effort=effort or None,
-                            log_path=work / f"{step}.jsonl", stop_flag=lambda: job_id in _stop)
+                            log_path=work / f"{step}.jsonl", env_extra=env_extra,
+                            stop_flag=lambda: job_id in _stop or bool(abort and abort.is_set()))
     runs.append(res)
     (work / f"{step}.md").write_text(res.get("text") or "", encoding="utf-8")
     if not res.get("ok"):
@@ -137,8 +195,9 @@ def _src(r: dict) -> None:
 
 
 def items(job_id: int) -> list[dict]:
-    rows = db.rows("SELECT i.*, e.guest, e.podcast_id, COALESCE(e.title, e.source_video) AS ep_title FROM compile_items i "
-                   "LEFT JOIN episodes e ON e.id=i.episode_id WHERE job_id=? ORDER BY ord", (job_id,))
+    rows = db.rows("SELECT i.*, c.tier, e.guest, e.podcast_id, COALESCE(e.title, e.source_video) AS ep_title "
+                   "FROM compile_items i LEFT JOIN compile_candidates c ON c.id=i.cand_id "
+                   "LEFT JOIN episodes e ON e.id=i.episode_id WHERE i.job_id=? ORDER BY i.ord", (job_id,))
     for r in rows:
         _src(r)
         r["start_hms"], r["end_hms"] = sec_to_hms(r["start_sec"]), sec_to_hms(r["end_sec"])
@@ -150,7 +209,7 @@ def items(job_id: int) -> list[dict]:
 def candidates(job_id: int, unused_only: bool = False) -> list[dict]:
     rows = db.rows("SELECT c.*, e.guest, e.podcast_id, COALESCE(e.title, e.source_video) AS ep_title "
                    "FROM compile_candidates c LEFT JOIN episodes e ON e.id=c.episode_id "
-                   "WHERE job_id=? ORDER BY score DESC, id", (job_id,))
+                   "WHERE job_id=? ORDER BY COALESCE(tier, 9), score DESC, id", (job_id,))
     for r in rows:
         _src(r)
     used = {r["cand_id"] for r in db.rows("SELECT cand_id FROM compile_items WHERE job_id=? AND included=1", (job_id,))}
@@ -252,9 +311,19 @@ def rearrange(job_id: int, feedback: str = "") -> dict:
     return _start(job_id, _run_arrange_only, (feedback or "").strip()[:3000])
 
 
-def rescan(job_id: int, keywords: str = "") -> dict:
-    if keywords.strip():
-        _set(job_id, keywords=", ".join(topic_scan.parse_keywords(keywords)))
+def rescan(job_id: int, keywords: str = "", tiers: dict | None = None, core: str | None = None) -> dict:
+    """Rescan with the user's keywords: `tiers` {1|2|3: "kw, kw"} keeps the priority tiers, a plain `keywords`
+    string is one untiered set. `core` edits the core keyword the arc and title are anchored on."""
+    if busy(job_id):
+        return {"error": "video này đang chạy"}
+    if core is not None and core.strip():
+        _set(job_id, core_keyword=core.strip()[:120])
+    parsed = {t: topic_scan.parse_keywords(str((tiers or {}).get(str(t)) or (tiers or {}).get(t) or ""))
+              for t in (1, 2, 3)}
+    if any(parsed.values()):
+        _save_tiers(job_id, {t: v for t, v in parsed.items() if v})
+    elif keywords.strip():
+        _save_tiers(job_id, {0: topic_scan.parse_keywords(keywords)})
     return _start(job_id, _run_plan, True)
 
 
@@ -297,16 +366,36 @@ def _prof(s: dict) -> dict:
 
 
 def _topic_prompt(s: dict, note: str) -> str:
+    core = (s.get("core_keyword") or "").strip()
     return "\n".join([
         f"Người dùng chọn đoạn highlight podcast {_prof(s)['name']} (host {_prof(s)['host']}) dưới đây làm MỞ ĐẦU cho một video TỔNG HỢP dài, gồm nhiều đoạn "
         "từ các tập khác cùng chủ đề. Xác định chủ đề để đi tìm các đoạn liên quan trong toàn bộ transcript.",
-        f"Ghi chú của người dùng: {note}" if note else "",
+        f"Ghi chú của người dùng (ưu tiên cao nhất): {note}" if note else "",
+        "",
+        "TRỤC CỦA VIDEO = KEYWORD HẠT NHÂN của đoạn mở đầu"
+        + (f": «{core}» (đã chọn sẵn trong kho, giữ nguyên)." if core else
+           ": đoạn này chưa có, tự đặt một cụm 2-4 từ tiếng Anh mà khán giả gõ tìm, đúng ý chính của đoạn."),
+        "- topic_en và angle_vi xoay quanh keyword hạt nhân, KHÔNG gộp mọi thứ đoạn mở đầu nhắc tới. Đoạn mở đầu nói "
+        "nhiều chuyện (title có '&', rẽ sang chủ đề khác) thì chủ đề là phần khớp keyword hạt nhân; phần còn lại chỉ "
+        "là chỗ mạch có thể mở rộng ra ở cuối video (tầng 3).",
+        "- Video đi từ gần đến xa: ngay sau đoạn mở đầu là các đoạn nói ĐÚNG keyword hạt nhân, rồi chủ đề gần, cuối "
+        "cùng mới mở rộng sang chủ đề lân cận. angle_vi mô tả đúng hành trình đó.",
+        "",
+        "Từ khoá chia 3 TẦNG ƯU TIÊN (quét lần lượt tầng 1 → 2 → 3):",
+        "- keywords_core (8-15): nói ĐÚNG keyword hạt nhân: gốc từ của chính nó, từ đồng nghĩa, cách nói thông tục, "
+        "tên riêng/thuật ngữ gắn chặt với nó.",
+        "- keywords_near (6-12): chủ đề gần, rộng hơn một bậc: nguyên nhân, bối cảnh, hệ quả, ví dụ khác của cùng câu hỏi.",
+        "- keywords_wide (0-8): chủ đề lân cận mà người dẫn chuyện có thể rẽ sang ở cuối video (vd chủ đề thứ hai của "
+        "đoạn mở đầu). Để mảng rỗng nếu không có hướng mở rộng hợp lý.",
+        "Từ khoá lọc bằng regex trên lời nói: một cụm nhiều từ chỉ khớp khi người nói nói ĐÚNG nguyên văn cụm đó, nên "
+        "rất hiếm khớp. Vì vậy mỗi tầng BẮT BUỘC có GỐC TỪ ĐƠN kèm * (contradict*, transplant*, nephil*, abduct*) để lọc "
+        "đủ rộng (tầng core ít nhất 4); sau đó mới thêm tên riêng, thuật ngữ, cụm từ. Một từ khoá chỉ ở một tầng. Tránh "
+        "từ quá chung gây nhiễu (memory, people, change, energy).",
         "",
         "Trả về DUY NHẤT một khối ```json:",
-        '{"topic_en":"chủ đề ngắn tiếng Anh, đủ rộng để có nhiều tập nói tới nhưng vẫn đúng mạch của đoạn",'
-        '"topic_vi":"chủ đề tiếng Việt","angle_vi":"1-2 câu: mạch/câu hỏi lớn mà video tổng hợp sẽ đi theo",'
-        '"keywords":["15-30 từ khoá TIẾNG ANH để lọc transcript: tên riêng, thuật ngữ, từ đồng nghĩa, cách nói thông tục; '
-        'dùng * cho đuôi từ (nephil*); tránh từ quá chung gây nhiễu"]}',
+        '{"core_keyword":"keyword hạt nhân tiếng Anh","topic_en":"chủ đề ngắn tiếng Anh, bám keyword hạt nhân, đủ rộng '
+        'để có nhiều tập nói tới","topic_vi":"chủ đề tiếng Việt","angle_vi":"1-2 câu: câu hỏi lớn và hành trình từ '
+        'keyword hạt nhân mở rộng dần ra","keywords_core":["..."],"keywords_near":["..."],"keywords_wide":["..."]}',
         "",
         "<seed>", _seed_text(s), "</seed>",
     ])
@@ -332,19 +421,24 @@ def _scan_prompt(job: dict, s: dict, batch: list[dict]) -> str:
         f"Video mở đầu bằng đoạn: «{s['title']}» ({s['episode_id']}, khách {s.get('guest') or '?'}): "
         f"{s.get('summary_en') or s.get('summary_vi') or ''}",
         "",
-        "Dưới đây là các vùng transcript đã lọc bằng từ khoá (mỗi dòng có mốc [hh:mm:ss] tính từ đầu tập).",
+        "Dưới đây là các vùng transcript đã lọc bằng từ khoá (mốc [hh:mm:ss] tính từ đầu tập).",
         "Chọn mọi đoạn THẬT SỰ nói về chủ đề, có nội dung riêng (thông tin, câu chuyện, lập luận, tranh luận), đứng "
         "một mình vẫn hiểu được. Bỏ đoạn chỉ nhắc lướt từ khoá, đùa vu vơ, quảng cáo, và đoạn lặp lại y hệt ý của "
         "đoạn mở đầu.",
-        "- Mỗi đoạn dài 1 đến 12 phút. Bắt đầu ở dòng mở ý (câu hỏi hoặc câu dẫn), kết thúc ở dòng chốt ý.",
-        "- start = mốc dòng đầu tiên, end = mốc dòng CUỐI CÙNG thuộc đoạn. Chép mốc nguyên văn từ transcript.",
+        "- Mỗi đoạn dài 1 đến 12 phút. Bắt đầu ở khúc mở ý (câu hỏi hoặc câu dẫn), kết thúc ở khúc chốt ý.",
+        *topic_scan.STAMP_RULES,
         "- Không chọn hai đoạn chồng nhau trong cùng một tập.",
         "- score 1-10: độ hấp dẫn với người xem YouTube Mỹ × mức độ đúng chủ đề.",
+        "- tier: độ gần với KEYWORD HẠT NHÂN" + (f" «{core_keyword(job, s)}»" if core_keyword(job, s) else
+                                               " (ý chính của đoạn mở đầu)")
+        + ", chấm theo NỘI DUNG đoạn, không theo từ khoá đã khớp. 1 = nói ĐÚNG keyword hạt nhân (cùng câu hỏi với "
+        "đoạn mở đầu); 2 = chủ đề gần, rộng hơn một bậc (nguyên nhân, bối cảnh, hệ quả, ví dụ khác của cùng câu hỏi); "
+        "3 = chủ đề lân cận, chỉ chọn khi một câu dẫn chuyện nối được nó về câu hỏi của đoạn mở đầu.",
         "- point_en: luận điểm/câu chuyện chính của đoạn, 1 câu tiếng Anh (dùng để xếp mạch và viết lời dẫn).",
         "- ends_en: đoạn kết ở ý gì / câu hỏi gì, 1 câu tiếng Anh ngắn.",
         "",
         "Trả về DUY NHẤT một khối ```json chứa mảng (mảng rỗng [] nếu không có đoạn nào):",
-        '[{"episode_id":"' + _prof(s)["id"] + '-123","start":"01:02:03","end":"01:09:40","score":8,'
+        '[{"episode_id":"' + _prof(s)["id"] + '-123","start":"01:02:03","end":"01:09:40","score":8,"tier":1,'
         '"title":"English YouTube-style title","summary_vi":"1-2 câu tóm tắt tiếng Việt",'
         '"point_en":"...","ends_en":"..."}]',
         "",
@@ -353,10 +447,12 @@ def _scan_prompt(job: dict, s: dict, batch: list[dict]) -> str:
 
 
 def _trim_windows(wins: list[dict], max_tokens: int) -> tuple[list[dict], int]:
-    """Keep the windows with the most keyword hits until the token budget is used (episode order kept)."""
-    sizes = [len(topic_scan._window_text(w)) // topic_scan.CHARS_PER_TOKEN for w in wins]
-    if sum(sizes) <= max_tokens:
+    """Keep the windows with the most keyword hits per token until the budget (real input tokens, call overhead
+    included) is used (episode order kept)."""
+    if topic_scan.scan_tokens(wins) <= max_tokens:
         return wins, 0
+    sizes = [topic_scan.window_tokens(w) for w in wins]
+    max_tokens = int(max_tokens * (1 - topic_scan.PROMPT_OVERHEAD / topic_scan.BATCH_TOKENS))   # room for overhead
     order = sorted(range(len(wins)), key=lambda i: -(wins[i]["hits"] / max(1, sizes[i])))
     keep, used = set(), 0
     for i in order:
@@ -366,51 +462,173 @@ def _trim_windows(wins: list[dict], max_tokens: int) -> tuple[list[dict], int]:
     return [w for i, w in enumerate(wins) if i in keep], len(wins) - len(keep)
 
 
-def _scan(job: dict, s: dict, runs: list) -> int:
-    job_id = job["id"]
-    kws = topic_scan.parse_keywords(job["keywords"])
+def _windows(job: dict, s: dict) -> list[dict]:
+    """Keyword windows of every show the job reads, without the seed passage (it is already clip 1).
+    w["kw_tier"] = the closest tier whose keywords the window matches (0 for an untiered job)."""
+    tiers = keyword_tiers(job)
+    kws = [k for t in tiers for k in tiers[t]]
     pad = db.setting_float("compile_pad_sec") or 120
     wins = topic_scan.find_windows(kws, pad, podcast_ids=sources(job, s))
-    # the seed itself is already clip 1: cut its lines out of the windows of its own episode
+    rxs = [(t, topic_scan.keyword_regex(v)) for t, v in tiers.items()]
     for w in wins:
         if w["episode_id"] == s["episode_id"]:
             w["lines"] = [ln for ln in w["lines"] if not (s["start_sec"] - 5 <= ln[0] <= s["end_sec"] + 5)]
-    wins = [w for w in wins if len(w["lines"]) >= 8]
+        w["kw_tier"] = next((t for t, rx in rxs if rx and any(rx.search(ln[2]) for ln in w["lines"])), max(tiers or [0]))
+    return [w for w in wins if len(w["lines"]) >= 8]
+
+
+def _wider_keywords(job: dict, s: dict, runs: list, n_windows: int, n_episodes: int) -> list[str]:
+    """Broader filter keywords (single-word stems with *) when the first set matched almost nothing."""
+    total = db.scalar("SELECT COUNT(*) FROM episodes WHERE podcast_id IN (%s)" % ",".join("?" * len(sources(job, s))),
+                      sources(job, s)) or 0
+    prompt = "\n".join([
+        f"Video tổng hợp podcast chủ đề «{job['topic_en']}» ({job.get('angle_vi') or ''}).",
+        f"Từ khoá lọc hiện tại: {job['keywords']}",
+        f"Chúng chỉ khớp {n_windows} vùng transcript ở {n_episodes}/{total} tập của thư viện và không vùng nào thật sự "
+        "nói về chủ đề. Bộ lọc là regex trên lời nói: cụm nhiều từ hầu như không khớp, chỉ gốc từ đơn kèm * mới lọc "
+        "được rộng.",
+        "Đưa ra 8-15 từ khoá MỚI, rộng hơn, để tìm MỌI đoạn có thể nói về chủ đề này: gốc từ đơn kèm * "
+        "(transplant*, donor*), từ đồng nghĩa, cách nói thông tục, chủ đề lân cận mà người kể chuyện hay rẽ sang. "
+        "Chấp nhận nhiễu, Claude sẽ đọc và lọc sau. Không lặp lại từ khoá cũ.",
+        "Chỉ trả về một dòng, các từ khoá cách nhau bằng dấu phẩy, không giải thích.",
+    ])
+    text = _claude(job["id"], prompt, "widen", db.get_setting("claude_model_compile_topic") or "sonnet",
+                   db.get_setting("claude_effort_compile_topic") or "low", runs)
+    lines = [ln for ln in text.strip().splitlines() if ln.strip()]
+    have = {k.lower() for k in topic_scan.parse_keywords(job["keywords"])}
+    return [k for k in topic_scan.parse_keywords(lines[-1] if lines else "") if k.lower() not in have]
+
+
+def _no_candidates(res: dict) -> str:
+    """Why the scan left nothing to arrange, in the user's terms (shown as the job error)."""
+    if res["found"]:
+        eps = ", ".join(sorted(res["missing_eps"]))
+        return (f"Claude chọn được {res['found']} đoạn nhưng video gốc của chúng đã xoá và không còn clip nào chứa "
+                f"({eps}): tải lại tập đó rồi bấm Quét lại")
+    eps = sorted(res["episodes"])
+    shown = ", ".join(eps[:8]) + (f" +{len(eps) - 8}" if len(eps) > 8 else "")
+    note = (" · Claude: " + res["notes"][-1]) if res["notes"] else ""
+    return (f"Claude đọc {res['windows']} vùng khớp từ khoá ở {len(eps)} tập ({shown}) nhưng không đoạn nào thật sự nói "
+            f"về chủ đề{note} · Thư viện chưa có tập khác về chủ đề này: thêm tập, chọn đoạn mở đầu khác, hoặc sửa "
+            "từ khoá rộng hơn (gốc từ kèm *, vd transplant*) rồi bấm Quét lại")
+
+
+def _scan(job: dict, s: dict, runs: list) -> dict:
+    """Candidates of the job from the keyword windows, read tier by tier (1 core -> 2 near -> 3 wide): a wider tier is
+    read only while the pool is under compile_pool_factor x the requested length and the token budget lasts.
+    Returns the diagnosis of the scan: candidates (in the DB), found (passages Claude picked, before the source
+    check), missing_eps, windows, episodes, notes (Claude's explanation when a batch had nothing), tiers_read,
+    tiers_skipped, skip_reason ("enough" = the pool was already big enough, "budget" = out of scan tokens)."""
+    job_id = job["id"]
+    wins = _windows(job, s)
     if not wins:
         raise RuntimeError("không dòng transcript nào khớp từ khoá (sửa từ khoá rồi bấm Quét lại)")
-    wins, dropped = _trim_windows(wins, db.setting_int("compile_max_scan_tokens") or 600_000)
-    batches = topic_scan._batches(wins)
-    est = sum(len(topic_scan._window_text(w)) for w in wins) // topic_scan.CHARS_PER_TOKEN
-    _set(job_id, n_windows=len(wins), n_episodes=len({w["episode_id"] for w in wins}), est_tokens=est)
+    stages = sorted({w["kw_tier"] for w in wins})
+    budget = db.setting_int("compile_max_scan_tokens") or 600_000
+    factor = db.setting_float("compile_pool_factor")
+    need = int(job["target_min"]) * 60 * factor if factor > 0 else float("inf")
     model = db.get_setting("claude_model_compile_scan") or "sonnet"
     effort = db.get_setting("claude_effort_compile_scan") or "medium"
-    picked = []
-    for i, batch in enumerate(batches, 1):
-        _check_stop(job_id)
-        _progress(job_id, f"Claude đọc lô {i}/{len(batches)} ({len(batch)} vùng, ~{est // 1000}k token"
-                          + (f", bỏ {dropped} vùng ít khớp vì vượt ngân sách" if dropped else "") + ")")
-        text = _claude(job_id, _scan_prompt(job, s, batch), f"scan_{i}", model, effort, runs)
+    abort = threading.Event()             # one batch failed: the others stop instead of spending tokens for nothing
+    picked, notes, read_wins = [], [], []
+    used, dropped, tiers_read, tiers_skipped, skip_reason = 0, 0, [], [], ""
+
+    def read(i: int, batch: list[dict], step: str, default_tier: int) -> tuple[list[dict], str]:
+        text = _claude(job_id, _scan_prompt(job, s, batch), step, model, effort, runs,
+                       env_extra=topic_scan.SCAN_ENV, abort=abort)
         try:
             found = topic_scan._parse_json(text)
         except ValueError as e:
             raise RuntimeError(f"lô {i}: {e}") from e
-        picked += [x for x in (topic_scan._snap(it, batch) for it in found) if x]
+        note = ""
+        if not found:                     # Claude's explanation outside the JSON block tells the user what it read
+            note = re.sub(r"\s+", " ", re.sub(r"```json.*?```", "", text, flags=re.S)).strip()[:300]
+        out = [x for x in (topic_scan._snap(it, batch) for it in found) if x]
+        for x in out:                     # Claude's read of the content wins; the window's keyword tier is the fallback
+            x["tier"] = _tier(x.get("tier"), default_tier)
+        return out, note
+
+    for k, tier in enumerate(stages):
+        _check_stop(job_id)
+        pool = _pool_sec(picked)
+        if tiers_read and pool >= need:
+            tiers_skipped, skip_reason = stages[k:], "enough"
+            break
+        sw, d = _trim_windows([w for w in wins if w["kw_tier"] == tier], budget - used)
+        dropped += d
+        if not sw:
+            tiers_skipped, skip_reason = stages[k:], "budget"
+            break
+        batches = topic_scan._batches(sw)
+        used += topic_scan.scan_tokens(sw)
+        read_wins += sw
+        tiers_read.append(tier)
+        _set(job_id, n_windows=len(read_wins), n_episodes=len({w["episode_id"] for w in read_wins}), est_tokens=used)
+        workers = max(1, min(len(batches), db.setting_int("compile_scan_parallel") or 1))
+        label = (f"tầng {tier}/{max(stages)} ({TIERS[tier]}"
+                 + (f" «{core_keyword(job, s)}»" if tier == 1 and core_keyword(job, s) else "") + ")") if tier else "từ khoá"
+        info = (f"{len(sw)} vùng, ~{topic_scan.scan_tokens(sw) // 1000}k token, {workers} lô song song"
+                + (f", bỏ {d} vùng ít khớp vì vượt ngân sách" if d else "")
+                + (f" · kho đang có {round(pool / 60)} phút" if tiers_read[:-1] else ""))
+        results = {}
+        _progress(job_id, f"Claude đọc {label}: xong 0/{len(batches)} lô ({info})")
+        default_tier = tier or 2
+        with ThreadPoolExecutor(max_workers=workers, thread_name_prefix=f"compile-scan-{job_id}") as pool_ex:
+            futs = {pool_ex.submit(read, i, b, f"scan_t{tier}_{i}" if tier else f"scan_{i}", default_tier): i
+                    for i, b in enumerate(batches, 1)}
+            try:
+                for fut in as_completed(futs):
+                    results[futs[fut]] = fut.result()
+                    _check_stop(job_id)
+                    _progress(job_id, f"Claude đọc {label}: xong {len(results)}/{len(batches)} lô ({info})")
+            except BaseException:
+                abort.set()
+                for f in futs:
+                    f.cancel()
+                raise
+        for i in sorted(results):         # batch order, as before (dedupe keeps the best score anyway)
+            found, note = results[i]
+            picked += found
+            if note:
+                notes.append(note)
     picked = [p for p in topic_scan._dedupe(picked) if p["end_sec"] - p["start_sec"] >= 45]
+    missing_eps = set()
     with db.tx() as c:
         c.execute("DELETE FROM compile_items WHERE job_id=?", (job_id,))
         c.execute("DELETE FROM compile_candidates WHERE job_id=?", (job_id,))
         for it in picked:
             src = topic_scan.resolve_source(it["episode_id"], it["start_sec"], it["end_sec"])
             if src["kind"] == "missing":
+                missing_eps.add(it["episode_id"])
                 continue
             c.execute("INSERT INTO compile_candidates(job_id, episode_id, start_sec, end_sec, title, summary_vi, point_en, "
-                      "ends_en, score, source_kind, source_path, source_offset) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+                      "ends_en, score, tier, source_kind, source_path, source_offset) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
                       (job_id, it["episode_id"], it["start_sec"], it["end_sec"], str(it.get("title") or "")[:200],
                        it.get("summary_vi"), it.get("point_en"), it.get("ends_en"), float(it.get("score") or 0),
-                       src["kind"], src["path"], src["offset"]))
+                       it.get("tier"), src["kind"], src["path"], src["offset"]))
     n = db.scalar("SELECT COUNT(*) FROM compile_candidates WHERE job_id=?", (job_id,))
     _set(job_id, n_candidates=n)
-    return n
+    return {"candidates": n, "found": len(picked), "missing_eps": missing_eps, "windows": len(read_wins),
+            "episodes": {w["episode_id"] for w in read_wins}, "notes": notes,
+            "tiers_read": tiers_read, "tiers_skipped": tiers_skipped,
+            "skip_reason": skip_reason, "dropped": dropped}
+
+
+def _pool_sec(picked: list[dict]) -> float:
+    """Seconds of usable candidates so far (what the arc could fill the video with)."""
+    return sum(p["end_sec"] - p["start_sec"] for p in topic_scan._dedupe(list(picked))
+               if p["end_sec"] - p["start_sec"] >= 45
+               and topic_scan.resolve_source(p["episode_id"], p["start_sec"], p["end_sec"])["kind"] != "missing")
+
+
+def tier_counts(cands: list[dict]) -> dict[int, dict]:
+    """{tier: {"n": candidates, "sec": seconds}} (tier 0 = untiered)."""
+    out: dict[int, dict] = {}
+    for c in cands:
+        t = out.setdefault(c.get("tier") or 0, {"n": 0, "sec": 0})
+        t["n"] += 1
+        t["sec"] += c["dur"]
+    return dict(sorted(out.items()))
 
 
 # ---------------------------------------------------------------- step 3: arc + narration
@@ -431,7 +649,8 @@ def _arrange_prompt(job: dict, s: dict, cands: list[dict], feedback: str) -> str
         h, t = _edge_lines(c["episode_id"], c["start_sec"], c["end_sec"])
         lines.append(json.dumps({"id": c["id"], "episode": c["episode_id"], "show": c.get("src"),
                                  "guest": c.get("guest"), "dur_sec": c["dur"],
-                                 "score": c["score"], "title": c["title"], "point": c.get("point_en"),
+                                 "score": c["score"], **({"tier": c["tier"]} if c.get("tier") else {}),
+                                 "title": c["title"], "point": c.get("point_en"),
                                  "ends": c.get("ends_en"), "opens_with": h, "closes_with": t}, ensure_ascii=False))
     prev = ""
     if feedback:
@@ -440,6 +659,26 @@ def _arrange_prompt(job: dict, s: dict, cands: list[dict], feedback: str) -> str
             "", "MẠCH HIỆN TẠI (bản trước) theo thứ tự: " + ", ".join(str(i["cand_id"]) for i in cur),
             f"YÊU CẦU SỬA CỦA NGƯỜI DÙNG (ưu tiên cao nhất): {feedback}",
         ])
+    core = core_keyword(job, s)
+    counts = {t: v for t, v in tier_counts(cands).items() if t}
+    tier_rules = [
+        f"THỨ TỰ ƯU TIÊN THEO TẦNG (luật cứng, đứng trên mọi luật xếp bên dưới) · keyword hạt nhân: «{core or s['title']}»",
+        "- Mỗi ứng viên có tier: 1 = nói đúng keyword hạt nhân, 2 = chủ đề gần, 3 = mở rộng ra chủ đề lân cận. Kho: "
+        + "; ".join(f"tier {t} ({TIERS[t]}) {v['n']} đoạn, {v['sec'] // 60} phút" for t, v in counts.items()) + ".",
+        "- CHỌN: lấy hết đoạn tier 1 đáng dùng trước; chỉ thêm tier 2 khi tier 1 không đủ thời lượng; tier 3 chỉ khi "
+        "tier 1 + 2 vẫn thiếu. Chỉ bỏ một đoạn tier thấp hơn khi nó trùng ý hoặc yếu hẳn.",
+        "- XẾP: ngay sau seed là toàn bộ clip tier 1, rồi tier 2, cuối cùng tier 3. Dọc theo mạch tier KHÔNG BAO GIỜ "
+        "giảm (không đặt clip tier 1 sau clip tier 2). Clip càng sát keyword hạt nhân càng đứng gần seed; video càng về "
+        "cuối càng mở rộng ra từ nội dung của seed.",
+        "- Trong cùng một tier mới xếp leo thang Setup → Deepening → Twist → Revelation; clip chốt nặng nhất của mỗi "
+        "tier đặt cuối tier đó.",
+        "- Bridge chuyển tầng (clip cuối tier 1 → clip đầu tier 2, tier 2 → tier 3) phải nói rõ video đang MỞ RỘNG ra "
+        "từ câu hỏi của đoạn mở đầu, và nối ý mới về lại keyword hạt nhân. Intro giới thiệu keyword hạt nhân, outro "
+        "quay về nó.",
+        f"- title_en: chứa keyword hạt nhân «{core or 'của seed'}» (nguyên văn hoặc biến thể tự nhiên), đặt ở đầu title; "
+        "title nói về tầng lõi, KHÔNG đặt theo chủ đề của tầng mở rộng dù clip tầng đó nghe hấp dẫn hơn.",
+        "",
+    ] if counts else []
     return "\n".join([
         f"Bạn là biên tập viên kênh YouTube {_prof(s)['channel']} (tổng hợp podcast {_prof(s)['name']}). Dựng một tập TỔNG HỢP chủ đề «{job['topic_en']}» "
         f"dài khoảng {job['target_min']} phút.",
@@ -453,11 +692,12 @@ def _arrange_prompt(job: dict, s: dict, cands: list[dict], feedback: str) -> str
         "3. Các clip liên quan, giữa mỗi cặp clip liền kề có một BRIDGE 15-35 từ.",
         "4. OUTRO sau clip cuối: 20-40 từ, khép lại câu hỏi lớn, mời bình luận/đăng ký nhẹ nhàng (không sến).",
         "",
+        *tier_rules,
         "CHỌN VÀ XẾP CLIP:",
         f"- Tổng thời lượng clip (cả seed) ≈ {target - 60 - 15 * 8} đến {target} giây: cộng dur_sec cho khớp. Kho ứng viên "
         f"có {len(cands)} đoạn, tổng {pool_sec // 60} phút" + (" — KHÔNG đủ cho thời lượng yêu cầu: dùng hết đoạn đáng "
                                                                    "dùng và báo trong note_vi." if pool_sec + seed_dur < target * 0.8 else "."),
-        "- Xếp thành dòng leo thang theo câu hỏi, KHÔNG xếp theo điểm: Setup (bối cảnh) → Deepening (đào sâu, lật điều "
+        "- Xếp thành dòng leo thang theo câu hỏi" + (" (bên trong mỗi tier)" if counts else "") + ", KHÔNG xếp theo điểm: Setup (bối cảnh) → Deepening (đào sâu, lật điều "
         "tưởng hiển nhiên) → Twist/doubt (nghi vấn, góc nhìn ngược) → Revelation/payoff (clip chốt có câu nặng nhất).",
         *([f"- Podcast bổ trợ (show khác {_prof(s)['name']}): chỉ là phần BỔ TRỢ, {_prof(s)['name']} vẫn là xương sống "
             "(khoảng 60% thời lượng clip trở lên nếu đủ nguyên liệu). Đặt clip bổ trợ ngay sau clip của show chính mà nó "
@@ -498,7 +738,7 @@ def _arrange(job: dict, s: dict, runs: list, feedback: str = "") -> None:
     job_id = job["id"]
     cands = candidates(job_id)
     if not cands:
-        raise RuntimeError("quét xong nhưng không tìm thấy đoạn liên quan nào còn video nguồn")
+        raise RuntimeError("chưa có ứng viên nào để dựng mạch: sửa từ khoá rộng hơn rồi bấm Quét lại")
     _progress(job_id, f"Claude dựng mạch và viết lời dẫn từ {len(cands)} ứng viên")
     text = _claude(job_id, _arrange_prompt(job, s, cands, feedback), "arrange",
                    db.get_setting("claude_model_compile_arc") or "opus",
@@ -536,8 +776,25 @@ def _arrange(job: dict, s: dict, runs: list, feedback: str = "") -> None:
                        cd["end_sec"], cd["title"], cd.get("summary_vi"), a.get("why_vi"),
                        None if last else (a.get("bridge_out_v3") or None),
                        cd["source_kind"], cd["source_path"], cd["source_offset"]))
-    _set(job_id, title_en=str(data.get("title_en") or "")[:200], intro_text=data.get("intro_v3") or "",
-         outro_text=data.get("outro_v3") or "", arc_note=data.get("note_vi") or "")
+    title = str(data.get("title_en") or "")[:200]
+    warn = _tier_warnings([cd for cd, _ in rows], title, core_keyword(job, s))
+    _set(job_id, title_en=title, intro_text=data.get("intro_v3") or "", outro_text=data.get("outro_v3") or "",
+         arc_note=" · ".join(x for x in [data.get("note_vi") or "", *warn] if x))
+
+
+def _tier_warnings(clips: list[dict], title: str, core: str) -> list[str]:
+    """What breaks the priority order in Claude's arc (shown in the arc note; the user fixes it with ↑↓ or a
+    rearrange). Clips are not reordered here: every bridge is written for the clip that follows it."""
+    out, top = [], 0
+    for n, cd in enumerate(clips, 2):
+        t = cd.get("tier") or 0
+        if t and t < top:
+            out.append(f"⚠️ clip {n} (tầng {t}) đứng sau clip tầng {top}")
+        top = max(top, t)
+    words = [w for w in re.findall(r"[a-z0-9']+", core.lower()) if len(w) > 2]
+    if words and title and not all(w.rstrip("s") in title.lower() for w in words):
+        out.append(f"⚠️ title chưa chứa keyword hạt nhân «{core}»")
+    return out
 
 
 # ---------------------------------------------------------------- runners
@@ -552,19 +809,49 @@ def _run_plan(job_id: int, keep_keywords: bool = False) -> None:
             data = _parse_obj(_claude(job_id, _topic_prompt(s, job.get("note") or ""), "topic",
                                       db.get_setting("claude_model_compile_topic") or "sonnet",
                                       db.get_setting("claude_effort_compile_topic") or "low", runs))
-            kws = [str(k) for k in data.get("keywords") or [] if str(k).strip()]
-            if not kws:
+            tiers = {t: topic_scan.parse_keywords(", ".join(str(k) for k in (data.get(key) or []) if str(k).strip()))
+                     for t, key in _TIER_KEYS.items()}
+            tiers = {t: v for t, v in tiers.items() if v}
+            if not tiers and data.get("keywords"):          # answer in the old one-list shape
+                tiers = {0: topic_scan.parse_keywords(", ".join(map(str, data["keywords"])))}
+            if not tiers:
                 raise RuntimeError("Claude không đưa ra được từ khoá")
+            core = (s.get("core_keyword") or str(data.get("core_keyword") or "")).strip()[:120]
             _set(job_id, topic_en=str(data.get("topic_en") or s["title"])[:200], topic_vi=data.get("topic_vi"),
-                 angle_vi=data.get("angle_vi"), keywords=", ".join(kws))
+                 angle_vi=data.get("angle_vi"), core_keyword=core or None)
+            _save_tiers(job_id, tiers)
         _check_stop(job_id)
         _set(job_id, status="scanning")
-        n = _scan(get_job(job_id), s, runs)
+        res = _scan(get_job(job_id), s, runs)
+        if not res["candidates"] and not res["found"] and not keep_keywords:
+            # Claude's own keywords matched next to nothing: widen them once before giving up (a rescan with the
+            # user's keywords is not widened, those are theirs)
+            _check_stop(job_id)
+            _progress(job_id, f"từ khoá chỉ khớp {res['windows']} vùng ở {len(res['episodes'])} tập và không có đoạn "
+                              "nào đúng chủ đề: Claude mở rộng từ khoá rồi quét lại")
+            more = _wider_keywords(get_job(job_id), s, runs, res["windows"], len(res["episodes"]))
+            if more:
+                tiers = keyword_tiers(get_job(job_id))
+                slot = 0 if 0 in tiers else 2                  # wider stems of the same topic: the near tier
+                tiers[slot] = tiers.get(slot, []) + more
+                _save_tiers(job_id, tiers)
+                _check_stop(job_id)
+                res = _scan(get_job(job_id), s, runs)
+        n = res["candidates"]
+        if not n:
+            raise RuntimeError(_no_candidates(res))
         _check_stop(job_id)
         _set(job_id, status="arranging")
         _arrange(get_job(job_id), s, runs)
         _add_usage(job_id, runs)
-        _set(job_id, status="review", error=None, progress_msg=f"mạch đã sẵn sàng · {n} ứng viên · "
+        scanned = ""
+        if [t for t in res.get("tiers_read") or [] if t]:
+            skipped = ", ".join(map(str, res.get("tiers_skipped") or []))
+            why = ({"enough": f"đủ nguyên liệu, không cần mở rộng sang tầng {skipped}",
+                    "budget": f"hết ngân sách token quét, chưa đọc tầng {skipped}: tăng 'Ngân sách token quét' nếu "
+                              "cần thêm nội dung mở rộng"}.get(res.get("skip_reason")) if skipped else "")
+            scanned = "đã quét tầng " + ", ".join(map(str, res["tiers_read"])) + (f" ({why})" if why else "") + " · "
+        _set(job_id, status="review", error=None, progress_msg=f"mạch đã sẵn sàng · {scanned}{n} ứng viên · "
                                                               f"{claude_runner.describe_run(claude_runner.merge_runs(runs))}")
         _note(job_id, "review", "Video tổng hợp cần duyệt mạch", f"{n} ứng viên · sửa lời dẫn/thứ tự rồi bấm Dựng video")
     except Exception as e:  # noqa: BLE001
@@ -629,8 +916,13 @@ def add_candidate(job_id: int, cand_id: int) -> dict:
         with db.tx() as c:
             c.execute("UPDATE compile_items SET included=1 WHERE job_id=? AND cand_id=?", (job_id, cand_id))
         return {"ok": True}
-    n = (db.scalar("SELECT MAX(ord) FROM compile_items WHERE job_id=?", (job_id,)) or 1) + 1
+    # priority order: the new clip goes right before the first clip of a farther tier (end of its own tier block)
+    mine = cd.get("tier") or 9
+    its = items(job_id)
+    n = next((i["ord"] for i in its if i["kind"] != "seed" and (i.get("tier") or 9) > mine),
+             max([i["ord"] for i in its] or [1]) + 1)
     with db.tx() as c:
+        c.execute("UPDATE compile_items SET ord=ord+1 WHERE job_id=? AND ord>=?", (job_id, n))
         c.execute("INSERT INTO compile_items(job_id, ord, kind, role, cand_id, episode_id, start_sec, end_sec, title, "
                   "summary_vi, why_vi, bridge_text, source_kind, source_path, source_offset) "
                   "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
@@ -663,6 +955,27 @@ def _video_encoder() -> list[str]:
             except Exception:  # noqa: BLE001
                 pass
     return _encoder
+
+
+_hw_dec: dict[tuple[str, bool], bool] = {}
+
+
+def _hw_decode(src, on_gpu: bool) -> list[str]:
+    """Decode the source on the GPU (NVDEC). Sources are mostly YouTube AV1, whose software decoder costs ~4-5 cores
+    per stream. on_gpu keeps the frames on the GPU for NVENC (only when the command has no -vf); otherwise they are
+    copied back for the CPU filters. Tested once per source on 1 s, so a file NVDEC can't take decodes on the CPU."""
+    if "nvenc" not in " ".join(_video_encoder()):
+        return []
+    args = ["-hwaccel", "cuda", *(["-hwaccel_output_format", "cuda"] if on_gpu else [])]
+    key = (str(src), on_gpu)
+    if key not in _hw_dec:
+        try:
+            _run([config.FFMPEG, "-v", "error", *args, "-i", src, "-t", "1", "-an", "-c:v", "h264_nvenc",
+                  "-f", "null", "-"], timeout=60)
+            _hw_dec[key] = True
+        except Exception:  # noqa: BLE001
+            _hw_dec[key] = False
+    return args if _hw_dec[key] else []
 
 
 def _audio_args() -> list[str]:
@@ -706,7 +1019,7 @@ def _clip_part(it: dict, out: Path) -> None:
     af = (f"aresample=48000,afade=t=in:d=0.15,afade=t=out:st={max(0.0, dur - 0.25):.2f}:d=0.25,"
           "loudnorm=I=-16:TP=-1.5:LRA=11")
     tmp = out.with_suffix(".tmp.mp4")
-    _run([config.FFMPEG, "-v", "error", "-y", "-ss", f"{start:.3f}", "-i", it["source_path"], "-t", f"{dur:.3f}",
+    _run([config.FFMPEG, "-v", "error", "-y", *_hw_decode(it["source_path"], False), "-ss", f"{start:.3f}", "-i", it["source_path"], "-t", f"{dur:.3f}",
           "-vf", vf, "-af", af, *_video_encoder(), *_audio_args(), "-movflags", "+faststart", tmp])
     tmp.replace(out)
 
@@ -823,7 +1136,8 @@ def _ensure_zoom(job_id: int, clips: list[dict], parts: Path) -> None:
         dur = it["end_sec"] - it["start_sec"]
         if not media_ok(raw, dur):
             tmp = raw.with_suffix(".tmp.mp4")
-            _run([config.FFMPEG, "-v", "error", "-y", "-ss", f"{max(0.0, it['start_sec'] - (it['source_offset'] or 0)):.3f}",
+            _run([config.FFMPEG, "-v", "error", "-y", *_hw_decode(it["source_path"], True),
+                  "-ss", f"{max(0.0, it['start_sec'] - (it['source_offset'] or 0)):.3f}",
                   "-i", it["source_path"], "-t", f"{dur:.3f}", *_video_encoder(), *_audio_args(), "-movflags", "+faststart", tmp])
             tmp.replace(raw)
         pairs.append((raw, _zoom_cache(parts, it["episode_id"], it["start_sec"], it["end_sec"])))

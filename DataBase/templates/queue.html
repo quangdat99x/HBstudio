@@ -34,7 +34,7 @@
         <option value="">Tự nhận theo tên file</option>
         {% for p in podcasts %}<option value="{{ p.id }}">{{ p.name }}</option>{% endfor %}
       </select></label>
-      <span class="muted small">Show chọn ở đây áp cho các link dán lần này (video tải vào thư mục Full của show đó).</span>
+      <span class="muted small">Show chọn ở đây áp cho các link dán lần này (video tải vào thư mục Full của show đó). <b>Show chưa có mẫu tên file ({{ podcasts|rejectattr('patterns')|map(attribute='id')|join(', ') }}) bắt buộc phải chọn</b>, "Tự nhận" sẽ không xếp được. Từng dòng vẫn đổi show được sau.</span>
     </div>
     <textarea id="lq-text" class="input" rows="6" placeholder="Mỗi dòng một link YouTube. Có chữ thừa quanh link cũng được."></textarea>
     <div class="row gap">
@@ -139,6 +139,8 @@ setInterval(async()=>{ try{ const jobs=await (await fetch('/api/jobs')).json(); 
 
 // ---------------------------------------------------------------- danh sách chờ
 let lqItems = [], lqFilterKey = 'all';
+const LQ_SHOWS = [{id:'', name:'tự nhận'}{% for p in podcasts %}, {id:'{{ p.id }}', name:'{{ p.id }}'}{% endfor %}];
+async function lqSetShow(id, pid){ const r=await api('/api/link-queue/'+id+'/show',{podcast_id:pid}); if(r.error) toast(r.error); lqLast=''; lqLoad(); }
 const LQ_BADGE = { pending: 'stage-new', downloading: 'job-running', done: 'job-done', error: 'job-failed' };
 function lqToggleImport(show){ const b=document.getElementById('lq-import'); const open = show!==undefined ? show : b.style.display==='none';
   b.style.display = open ? '' : 'none'; if(open) document.getElementById('lq-text').focus(); }
@@ -162,7 +164,9 @@ function lqRender(){
       ? `<button class="btn btn-small btn-ghost" onclick="lqMark('${it.id}','pending')" title="Đưa về Chưa tải">↶ Chưa tải</button>`
       : `<button class="btn btn-small btn-primary" onclick="lqDownload('${it.id}')" ${busy?'disabled':''}>${busy ? 'Đang tải…' : (it.status==='error' ? 'Tải lại' : 'Tải và chạy')}</button>`;
     const mark = (it.status==='done'||busy) ? '' : `<button class="btn btn-small" onclick="lqMark('${it.id}','done')" title="Đánh dấu Xong (đã tải bằng cách khác)">✓</button>`;
-    return `<tr><td class="muted small">${idx}</td><td>${name}</td><td class="small">${esc(it.podcast_id||'tự nhận')}</td><td>${st}</td>
+    const showCell = (it.status==='done' || busy) ? `<span class="small">${esc(it.podcast_id||'tự nhận')}</span>`
+      : `<select class="input" style="padding:3px 6px;font-size:12px" onchange="lqSetShow('${it.id}', this.value)">${LQ_SHOWS.map(s=>`<option value="${esc(s.id)}" ${(it.podcast_id||'')===s.id?'selected':''}>${esc(s.name)}</option>`).join('')}</select>`;
+    return `<tr><td class="muted small">${idx}</td><td>${name}</td><td>${showCell}</td><td>${st}</td>
       <td class="actions nowrap">${main} ${mark} <button class="btn btn-small btn-ghost" onclick="lqRemove('${it.id}')" title="Bỏ khỏi danh sách" ${busy?'disabled':''}>×</button></td></tr>`;
   }).join('');
 }
@@ -171,7 +175,7 @@ async function lqImport(){ const text=document.getElementById('lq-text').value.t
   const r=await api('/api/link-queue/import',{text, podcast_id:document.getElementById('lq-show').value}); btn.disabled=false;
   if(r.error) return toast(r.error);
   lqItems=r.items||[]; lqLast=JSON.stringify(lqItems); lqRender(); document.getElementById('lq-text').value=''; lqToggleImport(false);
-  let m=`Đã thêm ${r.added} link.`; if(r.already_done) m+=` ${r.already_done} link đã tải trước đó → Xong.`; if(r.skipped) m+=` ${r.skipped} link đã có, bỏ qua.`; toast(m); }
+  let m=`Đã thêm ${r.added} link.`; if(r.already_done) m+=` ${r.already_done} link đã tải trước đó → Xong.`; if(r.skipped) m+=` ${r.skipped} link đã có, bỏ qua.`; if(r.warning) m+=` ${r.warning}`; toast(m); }
 async function lqDownload(id){ const r=await api('/api/link-queue/'+id+'/download',{}); toast(r.error||r.message||'Đang tải'); lqLast=''; lqLoad(); }
 async function lqMark(id,status){ const r=await api('/api/link-queue/'+id+'/mark',{status}); if(r.error) toast(r.error); lqLast=''; lqLoad(); }
 async function lqRemove(id){ await api('/api/link-queue/'+id+'/delete',{}); lqLast=''; lqLoad(); }

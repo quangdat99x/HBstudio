@@ -1,0 +1,14 @@
+# Video Watcher (cổng 5011) không có .venv: chạy bằng Python của Tool Manager (hiện Python 3.14), các dòng này được
+# cài vào Python đó. Tải URL đi qua module `core` của "Youtube Dowloader" (cùng repo) nên cần yt-dlp như Downloader.
+flask>=3.1
+pillow>=11
+yt-dlp[default]>=2026.8.19
+faster-whisper>=1.2
+# faster-whisper 1.2.1 gọi av.open(metadata_errors=...), PyAV 19 đã bỏ
+av<19
+
+# Tùy chọn (code vẫn chạy khi thiếu):
+# - numpy: histogram chuyển cảnh nhanh hơn (import trong try).
+# - Whisper trên GPU: ctranslate2 tìm cublas64_12.dll / cudnn trên PATH; watcher.py tự thêm thư mục bin của các wheel
+#   nvidia-cublas-cu12, nvidia-cudnn-cu12 nếu có cài. Thiếu thì Whisper chạy CPU.
+# - Node.js hoặc Deno cho yt-dlp (xem "Youtube Dowloader/requirements.txt").

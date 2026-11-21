@@ -67,6 +67,11 @@ def _migrate(conn: sqlite3.Connection) -> None:
         },
         "compile_jobs": {
             "title_json": "TEXT",      # youtube_title_<slug>.json of the viet-tittle-tong-hop skill (compile_titles.py)
+            "core_keyword": "TEXT",    # the seed's core keyword: tier 1 of the scan and the anchor of the arc + title
+            "keyword_tiers": "TEXT",   # JSON {"1": [core kws], "2": [near], "3": [wide]}; NULL = one untiered set
+        },
+        "compile_candidates": {
+            "tier": "INTEGER",         # 1 core keyword · 2 near topic · 3 wider (Claude's read of the passage)
         },
     }
     for table, cols in wanted.items():

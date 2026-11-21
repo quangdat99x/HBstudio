@@ -183,7 +183,8 @@ def resolve_segment_ref(ref: str) -> Optional[int]:
     ref = str(ref).strip()
     if ref.isdigit():
         return int(ref)
-    m = re.match(r"^([A-Za-z][A-Za-z0-9]*-\d+)#(\d+)$", ref)
+    from .podcasts import EPISODE_ID_PATTERN
+    m = re.match(r"^(" + EPISODE_ID_PATTERN + r")#(\d+)$", ref)
     if m:
         r = db.row("SELECT id FROM segments WHERE episode_id=? AND rank=?", (m.group(1).upper(), int(m.group(2))))
         return r["id"] if r else None

@@ -10,6 +10,10 @@ File name patterns (one per line, the first matching line wins, profiles tried i
     appear anywhere in the name ("Joe Rogan Experience #{num} - {guest}").
   - raw regex: a line starting with "re:" and the named groups num / guest / date.
 Episode id = <podcast id>-<number>; a show without episode numbers uses {date}: SHOW-20261105.
+An episode the show put out in several videos (SRS #45 Part 1 / Part 2, "#005 … (PT2)") keeps its number; part 2 and
+later get the id <podcast id>-<number>-<part> (SRS-45-2), part 1 stays SRS-45. The part is read from "Part 2", "Pt 2",
+"(PT2)", "P2" after the number; a second video with the same number and no such marker gets the next free part
+(see `part_for_video`), so it never takes over the episode of the first one.
 
 Role: `main` shows run the whole pipeline (highlights, clips, titles). `support` shows only get a transcript: they are
 the supplementary library a main show's compilation pulls extra clips from (other experts, evidence, counterpoints).
@@ -43,7 +47,13 @@ SHOWS_FILE = Path(__file__).with_name("shows.json")
 _ROLE_FILE = Path(__file__).resolve().parents[2] / "_sync_main.json"     # C:\Tool\_sync_main.json
 
 ID_RE = re.compile(r"^[A-Z][A-Z0-9]{1,15}$")
-_RE_EPISODE_ID = re.compile(r"^([A-Za-z][A-Za-z0-9]*)-(\d+)$")
+_RE_EPISODE_ID = re.compile(r"^([A-Za-z][A-Za-z0-9]*)-(\d+)(?:-(\d{1,2}))?$")
+EPISODE_ID_PATTERN = r"[A-Za-z][A-Za-z0-9]*-\d+(?:-\d{1,2})?"          # an id inside a longer text (cutlist_<id>.json)
+_RE_PART = re.compile(r"(?:\bpart|\bpt\.?|\bp(?=\d))\s*(\d{1,2})\b", re.I)
+
+
+def make_id(podcast_id: str, number: int, part: int = 1) -> str:
+    return f"{podcast_id.upper()}-{int(number)}" + (f"-{int(part)}" if part and int(part) > 1 else "")
 FIELDS = ("name", "host", "host_short", "channel", "audience", "patterns", "select_skill", "title_skill",
           "thumb_template", "sort", "role")
 ROLES = ("main", "support")
@@ -314,7 +324,8 @@ def pattern_regex(pattern: str) -> str:
             parts.append(_PLACE[tok])
         elif tok.strip():
             parts.append(r"\s*".join(re.escape(w) for w in tok.split()))
-    return r"\s*".join(parts) + r"\s*$"
+    # a multi-part episode carries its part after the name ("… SRS #45 (Part 2)", "… #52 P1"): see _RE_PART
+    return r"\s*".join(parts) + r"(?:[\s(\[|｜-]*(?:part|pt\.?|p)\s*\d{1,2}\s*[)\]]?)?\s*$"
 
 
 def compile_pattern(pattern: str) -> Optional[re.Pattern]:
@@ -345,12 +356,19 @@ def _match(prof: dict, stem: str) -> Optional[dict]:
         g = m.groupdict()
         if g.get("num"):
             number = int(g["num"])
+            after = stem[m.end("num"):]
         elif g.get("date"):
             number = int(re.sub(r"\D", "", g["date"]))
+            after = stem[m.end("date"):]
         else:
             continue
+        pm = _RE_PART.search(after)
+        part = int(pm.group(1)) if pm and 1 <= int(pm.group(1)) <= 20 else 1
         guest = (g.get("guest") or "").strip(" -–—|") or None
-        return {"episode_id": f"{prof['id']}-{number}", "podcast_id": prof["id"], "number": number, "guest": guest}
+        if guest and pm:
+            guest = re.sub(r"[\s(\[]*" + re.escape(pm.group(0)) + r"[)\]]?\s*$", "", guest, flags=re.I).strip(" -–—|") or guest
+        return {"episode_id": make_id(prof["id"], number, part), "podcast_id": prof["id"], "number": number,
+                "part": part, "guest": guest, "part_marked": bool(pm)}
     return None
 
 
@@ -363,7 +381,9 @@ def parse_name(stem: str, podcast_id: Optional[str] = None) -> Optional[dict]:
             continue
         info = _match(prof, stem)
         if info:
-            return info
+            # A clip folder name is cut at 80 characters, sometimes inside the episode number ("… SRS #3" for #336):
+            # the episode of this show whose video has exactly that name wins over the number read from the cut name.
+            return known_name(stem, prof["id"]) or info
     return known_name(stem, podcast_id)
 
 
@@ -378,7 +398,9 @@ def known_name(stem: str, podcast_id: Optional[str] = None) -> Optional[dict]:
             continue
         vs = clean_stem(r["source_video"])
         if key in (vs.lower(), cutter_safe_stem(vs).lower()):
-            return {"episode_id": r["id"], "podcast_id": r["podcast_id"], "number": r["number"], "guest": r["guest"]}
+            m = _RE_EPISODE_ID.match(r["id"])
+            return {"episode_id": r["id"], "podcast_id": r["podcast_id"], "number": r["number"], "guest": r["guest"],
+                    "part": int(m.group(3)) if m and m.group(3) else 1, "part_marked": True}
     return None
 
 
@@ -392,7 +414,7 @@ def assign(stem: str, podcast_id: str) -> Optional[dict]:
     prof = get(podcast_id)
     if not prof:
         return None
-    info = _match(prof, stem) or known_name(stem, prof["id"])
+    info = known_name(stem, prof["id"]) or _match(prof, stem)      # the episode it already is first, see parse_name
     if info:
         return info
     n = next_number(prof["id"])
@@ -406,7 +428,34 @@ def parse_id(episode_id: str) -> Optional[dict]:
     pod = m.group(1).upper()
     if not any(p["id"] == pod for p in all_profiles()):
         return None
-    return {"episode_id": f"{pod}-{int(m.group(2))}", "podcast_id": pod, "number": int(m.group(2))}
+    part = int(m.group(3)) if m.group(3) else 1
+    return {"episode_id": make_id(pod, int(m.group(2)), part), "podcast_id": pod, "number": int(m.group(2)), "part": part}
+
+
+def part_for_video(info: Optional[dict], video_name: str) -> Optional[dict]:
+    """info of a video about to be registered, moved to a free part when its id already belongs to ANOTHER video
+    that is still on disk (the show uploaded the episode in several videos without "Part 2" in the name). A file
+    the episode already has, or one that replaces a video gone from disk, keeps the id."""
+    if not info or info.get("part_marked") or not video_name:
+        return info
+    from .util import clean_stem
+    stem = clean_stem(video_name).lower()
+
+    def owner(eid):
+        r = db.row("SELECT source_video, video_path FROM episodes WHERE id=?", (eid,))
+        if not r or not r["source_video"]:
+            return None
+        if clean_stem(r["source_video"]).lower() == stem:
+            return "self"
+        return "other" if r["video_path"] and Path(r["video_path"]).exists() else None
+
+    if owner(info["episode_id"]) != "other":
+        return info
+    for part in range(2, 21):
+        eid = make_id(info["podcast_id"], info["number"], part)
+        if owner(eid) != "other":
+            return {**info, "episode_id": eid, "part": part}
+    return info
 
 
 # ---------------------------------------------------------------- write (Settings page)

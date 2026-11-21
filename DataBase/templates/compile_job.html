@@ -7,6 +7,9 @@
     {%- if it.source_kind == 'clip' %} <span class="pill" title="Video gốc đã xoá: cắt từ clip highlight chứa đoạn này">trong clip</span>{% endif -%}
   {%- endif -%}
 {%- endmacro %}
+{% macro tier_pill(t) -%}
+  {%- if t -%}<span class="pill {{ {1: 'ok', 2: 'kw'}.get(t, '') }}" title="Tầng ưu tiên: 1 nói đúng keyword hạt nhân, 2 chủ đề gần, 3 mở rộng">tầng {{ t }} · {{ tier_names[t] }}</span>{%- endif -%}
+{%- endmacro %}
 {% block content %}
 <section class="card">
   <div class="card-header">
@@ -25,6 +28,7 @@
         <div class="small muted">Chủ đề</div>
         <div><b>{{ job.topic_en or '…' }}</b>{% if job.topic_vi %} <span class="muted">· {{ job.topic_vi }}</span>{% endif %}</div>
         {% if job.angle_vi %}<div class="small">{{ job.angle_vi }}</div>{% endif %}
+        {% if core_kw %}<div class="small">🔑 Keyword hạt nhân: <b>{{ core_kw }}</b> <span class="muted">· clip sát keyword nhất đứng ngay sau đoạn mở đầu, càng về cuối càng mở rộng</span></div>{% endif %}
         {% if job.note %}<div class="small muted">Ghi chú: {{ job.note }}</div>{% endif %}
       </div>
       <div>
@@ -33,8 +37,12 @@
           {{ job.n_candidates or 0 }} ứng viên</div>
       </div>
     </div>
-    <details><summary class="small">Từ khoá lọc ({{ (job.keywords or '').split(',')|length if job.keywords else 0 }}) · sửa rồi quét lại</summary>
-      <textarea id="cv-kw" class="input" rows="2">{{ job.keywords or '' }}</textarea>
+    <details><summary class="small">Từ khoá lọc theo tầng ({{ (job.keywords or '').split(',')|length if job.keywords else 0 }}) · sửa rồi quét lại</summary>
+      <label class="small">🔑 Keyword hạt nhân<input id="cv-core" class="input" value="{{ core_kw }}"></label>
+      {% for t in (1, 2, 3) %}
+      <label class="small">Tầng {{ t }} · {{ tier_names[t] }} {{ {1: '(nói đúng keyword hạt nhân, quét trước)', 2: '(chủ đề gần)', 3: '(mở rộng, chỉ quét khi còn thiếu nguyên liệu)'}[t] }}
+        <textarea id="cv-kw{{ t }}" class="input" rows="2">{{ (kw_tiers.get(t) or (kw_tiers.get(0) if t == 1 else []) or [])|join(', ') }}</textarea></label>
+      {% endfor %}
       <div class="row gap" style="margin-top:6px"><button class="btn btn-small" {{ 'disabled' if running }} onclick="rescan()"
         title="Quét lại toàn bộ transcript bằng từ khoá này rồi dựng lại mạch (tốn token như lần đầu)">Quét lại</button></div>
     </details>
@@ -142,7 +150,7 @@
         <div class="cv-ord">{{ loop.index }}</div>
         <div class="cv-main">
           <div class="row gap wrap">
-            {% if it.kind == 'seed' %}<span class="pill ok">đoạn bạn chọn</span>{% else %}<span class="pill">{{ it.role or 'clip' }}</span>{% endif %}
+            {% if it.kind == 'seed' %}<span class="pill ok">đoạn bạn chọn</span>{% else %}<span class="pill">{{ it.role or 'clip' }}</span>{{ tier_pill(it.tier) }}{% endif %}
             <b>{{ it.title }}</b>
           </div>
           <div class="small muted"><a href="/episodes/{{ it.episode_id }}">{{ it.episode_id }}</a> · {{ it.guest or it.src or '' }} ·
@@ -187,13 +195,13 @@
   <details><summary class="card-header"><h2>Ứng viên chưa dùng ({{ cands|length }})</h2></summary>
   <table class="table"><tbody>
     {% for c in cands %}<tr>
-      <td>{{ c.score|int }}</td>
+      <td>{{ c.score|int }}{% if c.tier %}<div>{{ tier_pill(c.tier) }}</div>{% endif %}</td>
       <td><a href="/episodes/{{ c.episode_id }}">{{ c.episode_id }}</a><div class="small muted">{{ c.guest or '' }}</div>
         {% if c.src and not c.src.startswith(seed_show) %}<div class="small"><span class="pill">bổ trợ</span> {{ c.src[:80] }}</div>{% endif %}</td>
       <td class="small nowrap">{{ c.start_hms }} → {{ c.end_hms }}<div class="muted">{{ c.dur // 60 }}:{{ '%02d' % (c.dur % 60) }}</div></td>
       <td><b>{{ c.title }}</b><div class="small">{{ c.summary_vi or '' }}</div>{% if c.point_en %}<div class="small muted">{{ c.point_en }}</div>{% endif %}</td>
       <td>{{ src_link(c) }}</td>
-      <td><button class="btn btn-tiny" onclick="addCand({{ c.id }})">＋ Thêm cuối mạch</button></td>
+      <td><button class="btn btn-tiny" onclick="addCand({{ c.id }})">{{ '＋ Thêm vào cuối tầng ' ~ c.tier if c.tier else '＋ Thêm cuối mạch' }}</button></td>
     </tr>{% endfor %}
   </tbody></table></details>
 </section>
@@ -215,7 +223,8 @@ async function item(id, fields, reload){ const r=await act('item',{id, ...fields
 async function addCand(id){ const r=await act('add',{cand_id:id}); if(!r.error) location.reload(); }
 async function rearrange(){ const r=await act('rearrange',{feedback:document.getElementById('cv-feedback').value}); if(!r.error) location.reload(); }
 async function rescan(){ if(!confirm('Quét lại toàn bộ transcript và dựng lại mạch? Lời dẫn đã sửa tay sẽ mất.')) return;
-  const r=await act('rescan',{keywords:document.getElementById('cv-kw').value}); if(!r.error) location.reload(); }
+  const tiers={}; for(const t of [1,2,3]) tiers[t]=document.getElementById('cv-kw'+t).value;
+  const r=await act('rescan',{tiers, core_keyword:document.getElementById('cv-core').value}); if(!r.error) location.reload(); }
 async function build(){ const r=await act('build'); if(!r.error) location.reload(); }
 async function refreshChapters(){ const r=await act('chapters'); if(!r.error) location.reload(); }
 async function writeTitle(){ const r=await act('title'); if(!r.error) location.reload(); }

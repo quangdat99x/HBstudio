@@ -8,7 +8,7 @@ Config.setJpegQuality(92);
 Config.setConcurrency(6);
 Config.setCrf(17);
 Config.setOverwriteOutput(true);
-// WebGL through ANGLE on the GPU (RTX 4060) for the three.js stages.
+// WebGL through ANGLE on the GPU (RTX 5070 Ti) for the three.js stages.
 Config.setChromiumOpenGlRenderer('angle');
 Config.setDelayRenderTimeoutInMilliseconds(120000);
 

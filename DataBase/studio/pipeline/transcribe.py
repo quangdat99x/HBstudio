@@ -33,7 +33,9 @@ def transcribe(video_path: Path, progress_cb=None, stop_flag=None) -> Path:
     work.mkdir(parents=True, exist_ok=True)
     status_file = work / f"{video_path.stem[:40]}_{int(time.time())}.json"
     stop_file = Path(str(status_file) + ".stop")
-    python = config.PY_CUTTER if config.PY_CUTTER.exists() else Path("python")
+    python = config.cutter_python(config.PY_MODULES_WHISPER)   # the Python that really imports faster_whisper (_pyfind)
+    if python is None:
+        raise RuntimeError("Không chạy được Whisper: " + config.python_missing(config.PY_MODULES_WHISPER))
     # The worker derives ffprobe by replacing "ffmpeg" in this string; the bundled path contains "ffmpeg"
     # twice and breaks that, so prefer the PATH binaries (only used for the duration/progress estimate).
     import shutil

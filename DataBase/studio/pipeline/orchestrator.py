@@ -23,7 +23,7 @@ from collections import deque
 from pathlib import Path
 
 from .. import config, db, ingest, notify, paths, podcasts, search
-from ..util import ffprobe_duration, find_transcript, now_iso, parse_episode_name
+from ..util import check_youtube_url, ffprobe_duration, find_transcript, now_iso, parse_episode_name
 from . import cut as cut_stage
 from . import intake, select_ai, transcribe, zoom as zoom_stage
 
@@ -267,6 +267,7 @@ class Orchestrator:
                 return {"error": f"không có show {podcast_id}"}
         else:
             info = parse_episode_name(path.name)
+        info = podcasts.part_for_video(info, path.name)          # 2nd video of a multi-part episode: own part id
         if not info:
             return {"error": f"không show nào nhận tên file này (chọn show khi nạp, hoặc thêm mẫu tên ở Cài đặt → Show podcast): {path.name}"}
         if not path.exists():
@@ -297,6 +298,9 @@ class Orchestrator:
         """Download a YouTube URL through the Downloader and run the file. on_result(path, res, error) is called when
         it is over (the link queue on the Queue page uses it to mark its item done / failed)."""
         key = url.strip()
+        bad = check_youtube_url(key)
+        if bad:
+            return {"error": bad}
         if key in self._downloads and self._downloads[key].is_alive():
             return {"error": "link này đang tải"}
         job_id = self._job("download:" + key[-40:], "download", "running")

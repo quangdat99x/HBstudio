@@ -148,6 +148,8 @@ def build_prompt(job: dict, seed: dict, skill_text: str, p: dict) -> str:
         + (f" · podcast bổ trợ trong tập: {', '.join(s for s in support if s)}" if any(support) else ""),
         f"- Theme Studio (topic_en): {job.get('topic_en') or ''}",
         f"- Big question (angle_vi): {job.get('angle_vi') or ''}",
+        *([f"- Keyword hạt nhân của cả tập (trục tầng 1: các clip sát nó nhất đứng ngay sau seed, càng về cuối càng "
+           f"mở rộng; title đi theo keyword này): {job['core_keyword']}"] if job.get("core_keyword") else []),
         f"- Title nháp của bước arrange (chỉ tham khảo, không dùng thẳng): {job.get('title_en') or ''}",
         f"- Clip seed (cold open): {seed['episode_id']} · khách {seed.get('guest') or '?'} · «{seed.get('title') or ''}»"
         + (f" · hook_en trong kho (lời mở đầu clip, chỉ dùng làm Big Hook nếu thật sự đắt; không thì lấy câu đắt nhất "

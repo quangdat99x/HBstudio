@@ -55,6 +55,43 @@ def _load_data_root_module():
 DATA_ROOT = _load_data_root_module()
 
 
+def _load_pyfind():
+    """<Tool>\\_pyfind.py: picks the Python that really imports a module (THU-VIEN.md mục 3). Loaded by file path
+    like _data_root.py."""
+    import importlib.util
+    f = TOOLS_ROOT / "_pyfind.py"
+    if not f.exists():
+        return None
+    try:
+        spec = importlib.util.spec_from_file_location("tool_pyfind", f)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod
+    except Exception:  # noqa: BLE001
+        return None
+
+
+PYFIND = _load_pyfind()
+WHISPER_MODULES = ("faster_whisper", "ctranslate2", "av")   # what engine/scripts/voice-build.py imports
+
+
+def whisper_python(setting: str | None) -> str | None:
+    """Python that runs faster-whisper for the narration: the `whisper_python` setting when that Python really imports
+    faster_whisper, else the first Python on this machine that does (_pyfind: C:\\Python314, pythoncore-3.*, PATH).
+    None when there is none (whisper_missing(setting) says what is missing where)."""
+    s = (setting or "").strip()
+    if PYFIND is None:                                   # _pyfind.py missing: the old behaviour
+        return s or None
+    return PYFIND.find(WHISPER_MODULES, prefer=(s,) if s else ())
+
+
+def whisper_missing(setting: str | None) -> str:
+    s = (setting or "").strip()
+    if PYFIND is None:
+        return f"Không tìm thấy _pyfind.py cạnh thư mục Tool, không chọn được Python có {', '.join(WHISPER_MODULES)}"
+    return PYFIND.missing_message(WHISPER_MODULES, prefer=(s,) if s else ())
+
+
 def projects_root_locked() -> str | None:
     """<data_root>\\VideoLab\\creater-projects when this machine has a data folder: it wins over the setting."""
     p = DATA_ROOT.path("creater_projects") if DATA_ROOT else None
@@ -127,7 +164,7 @@ DEFAULT_SETTINGS = {
     # (the per-desk, per-step keys are added below from DESK_STEP_KEYS)
     # local tools
     "bgremove_python": str(TOOLS_ROOT / "bgremove" / ".venv" / "Scripts" / "python.exe"),     # torch + BiRefNet: scripts/cutout.py, free
-    "whisper_python": r"C:\Python314\python.exe",  # faster-whisper + CUDA
+    "whisper_python": "",            # Python with faster-whisper (+ CUDA); empty = pick one that imports it (whisper_python())
     "ffmpeg": "",                    # empty = PATH, then E:\Tool\video-cutter-portable\ffmpeg
     # optional source: the Hổ Báo Studio highlight database (read-only, through its CLI)
     "jre_python": str(TOOLS_ROOT / "DataBase" / ".venv" / "Scripts" / "python.exe"),

@@ -31,7 +31,7 @@ Không thao tác tay ở giữa. Hai việc cần AI (chọn nội dung, hỏi �
 
 | Bước | Số liệu thật | Nguồn |
 |---|---|---|
-| Whisper large-v3 trên RTX 4060 8GB | 20 đến 30 phút cho 1 tập ~3 giờ | `cutter.log`: khoảng cách transcribe → save-transcript các ngày 09/2026 |
+| Whisper large-v3 trên RTX 5070 Ti 16GB | ~9,9 lần realtime, tức ~18 phút cho 1 tập ~3 giờ (trên RTX 4060 8GB cũ: 20 đến 30 phút) | đo 2026-11-18 trên 5 phút audio JRE #2241, float16, beam 5, lần chạy thứ hai (lần đầu khởi động nguội chỉ 5,4 lần) |
 | Zoom (mediapipe + render) | 481 giây cho clip 27 phút, tức ~3,4 lần realtime | `podcast-zoom-tool/debug.log` 2026-09-23 |
 | Cắt (ffmpeg stream copy) | vài giây mỗi clip | `cutter.log` |
 | Chọn nội dung bằng Claude | ước 5 đến 15 phút/tập, chưa đo headless | |

@@ -118,14 +118,15 @@ def tool_env(kind: str = "doc") -> dict:
     ff = db.get_setting("ffmpeg") or shutil.which("ffmpeg") or str(config.FFMPEG_FALLBACK)
     fp = str(Path(ff).with_name("ffprobe.exe")) if ff.lower().endswith("ffmpeg.exe") else (shutil.which("ffprobe") or str(config.FFPROBE_FALLBACK))
     bg = Path(db.get_setting("bgremove_python") or config.DEFAULT_SETTINGS["bgremove_python"])
-    cuda = _cuda_dll_dirs(db.get_setting("whisper_python"))
+    whisper_py = config.whisper_python(db.get_setting("whisper_python"))   # the setting if it imports faster_whisper, else _pyfind
+    cuda = _cuda_dll_dirs(whisper_py)
     return {"CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1", "FFMPEG": ff, "FFPROBE": fp, "PYTHONUTF8": "1",
             **({"PATH": os.pathsep.join(cuda + [os.environ.get("PATH", "")])} if cuda else {}),
             "ENABLE_CLAUDEAI_MCP_SERVERS": "false",           # claude.ai connectors stay out of film turns
             "CREATER_PYTHON": sys.executable, "GEN_PY": str(config.GEN_PY), "PARALLAX_PY": str(config.PARALLAX_PY), "LAYERKIT_PY": str(config.LAYERKIT_PY),
             # local background removal (BiRefNet on the GPU) and whisper for the narration timing
             "BGREMOVE_PY": str(bg), "BGREMOVE_HF": str(bg.parents[2] / "hf") if len(bg.parents) > 2 else "",
-            "WHISPER_PY": db.get_setting("whisper_python"),
+            "WHISPER_PY": whisper_py or "",
             "RENDER_CONCURRENCY": str(render_concurrency()),
             **_subagent_env(kind)}
 

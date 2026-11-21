@@ -42,6 +42,40 @@ def sec_to_hms(sec: float) -> str:
     return f"{sec // 3600:02d}:{(sec % 3600) // 60:02d}:{sec % 60:02d}"
 
 
+# ---------------------------------------------------------------- YouTube links
+_RE_YT_ID = (
+    re.compile(r"(?:youtube\.com|youtube-nocookie\.com)/(?:watch\?(?:[^#]*&)?v=|shorts/|live/|embed/|v/)([A-Za-z0-9_-]{11})"),
+    re.compile(r"youtu\.be/([A-Za-z0-9_-]{11})"),
+)
+
+
+def youtube_video_id(url: str) -> Optional[str]:
+    """Video id of a YouTube video link; None for anything else (a channel page, a playlist, or the thumbnail /
+    preview image link YouTube gives when you right-click the hover preview: i.ytimg.com/.../mqdefault_6s.webp)."""
+    for rx in _RE_YT_ID:
+        m = rx.search((url or "").strip())
+        if m:
+            return m.group(1)
+    return None
+
+
+def check_youtube_url(url: str) -> Optional[str]:
+    """Error message when the link is not a YouTube video link, else None."""
+    u = (url or "").strip()
+    if not u:
+        return "thiếu link"
+    if youtube_video_id(u):
+        return None
+    if re.search(r"ytimg\.com|\.(?:webp|jpe?g|png|gif)(?:\?|$)", u, re.I):
+        return ("đây là link ẢNH thumbnail/preview của YouTube, không phải link video: mở video rồi copy link trên "
+                "thanh địa chỉ (youtube.com/watch?v=...) hoặc dùng Chia sẻ → Sao chép liên kết")
+    if re.search(r"youtube\.com/(?:@|channel/|c/|user/|playlist)", u, re.I):
+        return "đây là link kênh/playlist, không phải link một video: cần link youtube.com/watch?v=... hoặc youtu.be/..."
+    if "youtu" in u.lower():
+        return "không nhận ra mã video trong link này: cần dạng youtube.com/watch?v=... hoặc youtu.be/..."
+    return "chỉ nhận link video YouTube (youtube.com/watch?v=... hoặc youtu.be/...)"
+
+
 # ---------------------------------------------------------------- episodes
 # How a show's file names look lives in its podcast profile (studio/podcasts.py, Cài đặt → Show podcast).
 _RE_SUFFIX = re.compile(r"(?:_\d{6})+$")            # Cutter adds _HHMMSS when a folder already exists
@@ -50,9 +84,13 @@ _RE_PAREN = re.compile(r"\s*\(\d+\)$")               # downloader adds " (1)" fo
 
 def clean_stem(name: str) -> str:
     """Strip extension, Cutter time suffix and ' (1)' duplicate marker from a video/folder name."""
-    stem = Path(name).stem if "." in name and not name.endswith(")") else name
+    # Only a real extension is cut: a name given without one may hold dots of its own ("Dr. Thomas Madden - … #353",
+    # "… A.K.A.Headshot Don"), and cutting at the last dot left "Dr", which no show recognised any more.
+    is_ext = re.fullmatch(r"\.[A-Za-z0-9]{1,5}", Path(name).suffix) is not None
+    stem = Path(name).stem if is_ext and not name.endswith(")") else name
     if stem.lower().endswith((".mp4", ".mkv", ".webm", ".mov")):
         stem = stem.rsplit(".", 1)[0]
+    stem = re.sub(r"\.f\d{2,4}$", "", stem)          # yt-dlp leaves "<title>.f616.mp4" behind when a merge is cut short
     stem = _RE_SUFFIX.sub("", stem)
     stem = _RE_PAREN.sub("", stem)
     return stem.strip()
@@ -72,9 +110,8 @@ def video_episode_info(path) -> Optional[dict]:
     p = Path(path)
     name = p.name.split(".transcript.")[0] if ".transcript." in p.name else p.name
     pid = paths.show_of_path(p)
-    if pid:
-        return podcasts.assign(clean_stem(name), pid)
-    return parse_episode_name(name)
+    info = podcasts.assign(clean_stem(name), pid) if pid else parse_episode_name(name)
+    return podcasts.part_for_video(info, name)      # second video of a multi-part episode: its own part id
 
 
 def parse_episode_id(episode_id: str) -> Optional[dict]:

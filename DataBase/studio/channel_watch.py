@@ -209,8 +209,10 @@ def normalize_url(url: str) -> str:
 
 def list_channel(url: str, depth: int = 15) -> dict:
     """{channel, entries: [{id, title, url, duration, live_status}]} of the newest uploads, newest first."""
-    py = str(config.PY_CUTTER) if config.PY_CUTTER.exists() else "python"
-    cmd = [py, "-m", "yt_dlp", "--flat-playlist", "--dump-single-json", "--playlist-end", str(int(depth)),
+    py = config.cutter_python(config.PY_MODULES_YTDLP)         # the Python that really imports yt_dlp (_pyfind)
+    if py is None:
+        raise RuntimeError("Không đọc được kênh: " + config.python_missing(config.PY_MODULES_YTDLP))
+    cmd = [str(py), "-m", "yt_dlp", "--flat-playlist", "--dump-single-json", "--playlist-end", str(int(depth)),
            "--no-warnings", "--ignore-no-formats-error", normalize_url(url)]
     try:
         out = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=180,

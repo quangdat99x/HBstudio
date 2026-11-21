@@ -300,6 +300,8 @@ def compile_job_page(job_id):
     its = compile_video.items(job_id)
     compile_video.zoom_state(job, its)
     return render_template("compile_job.html", page="compile", job=job, seed=seed, items=its,
+                           kw_tiers=compile_video.keyword_tiers(job), tier_names=compile_video.TIERS,
+                           core_kw=compile_video.core_keyword(job, seed),
                            seed_show=podcasts.for_episode(seed["episode_id"])["name"] if seed else "",
                            cands=compile_video.candidates(job_id, unused_only=True), totals=compile_video.totals(job),
                            busy=compile_video.busy(job_id), chapters=compile_video.chapters_text(job),
@@ -336,7 +338,9 @@ def api_compile_action(job_id, action):
     elif action == "rearrange":
         res = compile_video.rearrange(job_id, data.get("feedback") or "")
     elif action == "rescan":
-        res = compile_video.rescan(job_id, data.get("keywords") or "")
+        res = compile_video.rescan(job_id, data.get("keywords") or "",
+                                   data.get("tiers") if isinstance(data.get("tiers"), dict) else None,
+                                   data.get("core_keyword"))
     elif action == "build":
         res = compile_video.build(job_id)
     elif action == "chapters":
@@ -1013,6 +1017,13 @@ def api_link_queue_mark(item_id):
     status = (request.json or {}).get("status", "done")
     item = link_queue.mark(item_id, "done" if status == "done" else "pending")
     return jsonify({"item": item} if item else {"error": "Mục này không còn trong danh sách."}), (200 if item else 400)
+
+
+@app.route("/api/link-queue/<item_id>/show", methods=["POST"])
+def api_link_queue_show(item_id):
+    """Đổi show của một mục (select trên dòng)."""
+    item = link_queue.set_show(item_id, (request.json or {}).get("podcast_id"))
+    return jsonify({"item": item} if item else {"error": "Mục này không còn, hoặc đang tải."}), (200 if item else 400)
 
 
 @app.route("/api/link-queue/<item_id>/delete", methods=["POST"])

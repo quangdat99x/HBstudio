@@ -57,8 +57,55 @@ def media_root_locked() -> str | None:
     p = DATA_ROOT.path("studio_media") if DATA_ROOT else None
     return str(p) if p else None
 
-# Interpreter that has faster-whisper + CUDA runtime wheels (the one Tool Manager uses for the Cutter).
-PY_CUTTER = Path(r"C:\Python314\python.exe")
+def _load_pyfind():
+    """<Tool>\\_pyfind.py: picks the Python that really imports a module (THU-VIEN.md mục 3). Loaded by file path
+    like _data_root.py."""
+    import importlib.util
+    f = TOOLS_ROOT / "_pyfind.py"
+    if not f.exists():
+        return None
+    try:
+        spec = importlib.util.spec_from_file_location("tool_pyfind", f)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod
+    except Exception:  # noqa: BLE001
+        return None
+
+
+PYFIND = _load_pyfind()
+
+# Python for the jobs Studio runs in another interpreter (Whisper, yt-dlp, starting the Cutter / Downloader servers).
+# Not one fixed path: cutter_python() asks _pyfind for the first Python that imports the modules the job needs, trying
+# the Cutter's and the Downloader's .venv first, then C:\Python314, pythoncore-3.*, `python` on PATH.
+CUTTER_VENV = CUTTER_DIR / ".venv" / "Scripts" / "python.exe"
+DOWNLOADER_VENV = DOWNLOADER_DIR / ".venv" / "Scripts" / "python.exe"
+PY_PREFER = (CUTTER_VENV, DOWNLOADER_VENV)
+PY_MODULES_WHISPER = ("faster_whisper", "ctranslate2", "av")        # transcribe.py (whisper_worker.py)
+PY_MODULES_YTDLP = ("yt_dlp",)                                       # channel_watch.py
+PY_MODULES_DOWNLOADER = ("flask", "flask_socketio", "yt_dlp")        # tools.py: Downloader server without its .venv
+PY_MODULES_CUTTER = ("flask", "faster_whisper")                      # tools.py: Cutter server without its .venv
+
+
+def cutter_python(modules=PY_MODULES_WHISPER) -> Path | None:
+    """Python that imports every module in `modules` (checked by really running it; remembered for the process),
+    None when no Python on this machine has them: callers raise python_missing(modules) then."""
+    if PYFIND is None:                                   # _pyfind.py missing: the old behaviour
+        for p in PY_PREFER:
+            if p.exists():
+                return p
+        return Path("python")
+    py = PYFIND.find(modules, prefer=PY_PREFER)
+    return Path(py) if py else None
+
+
+def python_missing(modules) -> str:
+    """Error text when cutter_python(modules) is None: names the missing module at every Python tried."""
+    if PYFIND is None:
+        return f"Không tìm thấy _pyfind.py cạnh thư mục Tool, không chọn được Python có {', '.join(modules)}"
+    return PYFIND.missing_message(modules, prefer=PY_PREFER)
+
+
 PY_ZOOM = ZOOM_DIR / ".venv" / "Scripts" / "python.exe"
 WHISPER_WORKER = CUTTER_DIR / "whisper_worker.py"
 FFMPEG = CUTTER_DIR / "ffmpeg" / "ffmpeg.exe"
@@ -147,7 +194,11 @@ DEFAULT_SETTINGS.update({
     "claude_model_compile_title": "opus",     # "Viết title tổng hợp": skill viet-tittle-tong-hop on the built video
     "claude_effort_compile_title": "high",
     "compile_pad_sec": "120",                 # ± seconds of transcript around every keyword hit
-    "compile_max_scan_tokens": "600000",      # windows above this budget: the ones with the fewest hits are dropped
+    "compile_max_scan_tokens": "700000",      # real input tokens; above it the windows with the fewest hits are dropped
+    "compile_scan_parallel": "3",             # scan batches sent to Claude at the same time
+    # The scan reads the keyword tiers in order (1 core -> 2 near -> 3 wide) and stops before the next tier once the
+    # candidate pool is this many times the requested length (0 = always read every tier)
+    "compile_pool_factor": "1.5",
     "compile_voice_id": "",                   # empty = Creater's English narrator voice
     "compile_tts_model": "eleven_v3",         # audio tags ([grave], [whispers] ...) need v3/v4
     "compile_card_text": "1",                 # 1 = show the narration text on the card

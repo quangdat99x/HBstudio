@@ -48,7 +48,7 @@
     "host_short": "Shawn",
     "channel": "Shawn Ryan Show Highlights",
     "audience": "khán giả YouTube Mỹ",
-    "patterns": "{guest} - {*} SRS #{num}",
+    "patterns": "{guest} - {*} SRS #{num}\nSRS #{num}\nShawn Ryan Show #{num} {*}",
     "select_skill": "chon-noi-dung-srs",
     "title_skill": "viet-tittle-srs",
     "thumb_template": "DAHbGbyX-bY",

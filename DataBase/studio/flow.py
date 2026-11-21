@@ -58,6 +58,8 @@ NODES = [
                 ("claude_model_compile_arc", "Model dựng mạch", MODELS), ("claude_effort_compile_arc", "Effort dựng mạch", EFFORTS),
                 ("claude_model_compile_title", "Model viết title", MODELS), ("claude_effort_compile_title", "Effort viết title", EFFORTS),
                 ("compile_max_scan_tokens", "Ngân sách token quét", "number"),
+                ("compile_scan_parallel", "Số lô quét song song", "number"),
+                ("compile_pool_factor", "Dừng mở rộng tầng khi kho ứng viên ≥ N × thời lượng (0 = quét hết)", "number"),
                 ("compile_require_zoom", "Bắt buộc clip đã zoom", "bool")]},
     {"id": "docext", "label": "Phim tài liệu", "icon": "📽️", "x": 1580, "y": 220, "job": None, "states": [], "branch": True,
      "table": "docext_jobs", "desc": "Creater Vid làm phim tài liệu nối tiếp đoạn highlight.",

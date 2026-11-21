@@ -1,0 +1,20 @@
+# bgremove: tách nền BiRefNet và Depth-Anything (parallax) trên GPU. Không phải server: Creater Vid gọi qua
+# bgremove\.venv\Scripts\python.exe (Python 3.12). Model nằm trong bgremove\hf (không đi theo Git, lần đầu tự tải về).
+
+# torch bản CUDA 12.8: wheel "+cu128" chỉ có ở index của PyTorch. Bỏ dòng --extra-index-url thì pip kéo bản CPU từ
+# PyPI và mọi .to("cuda") hỏng. Ghim chặt phiên bản để pip không âm thầm đổi sang bản khác (bản CPU cũng tên torch).
+--extra-index-url https://download.pytorch.org/whl/cu128
+torch==2.11.0+cu128
+torchvision==0.26.0+cu128
+
+# BiRefNet nạp bằng trust_remote_code: code model trong hf\modules import timm, kornia, einops
+transformers>=4.57,<5
+timm>=1.0
+kornia>=0.8
+einops>=0.8
+
+pymatting>=1.1
+scipy>=1.14
+numpy>=2.0
+opencv-python-headless>=4.10
+pillow>=11

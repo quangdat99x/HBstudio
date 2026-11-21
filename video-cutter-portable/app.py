@@ -65,6 +65,36 @@ def _check_nvenc_available() -> bool:
     return _nvenc_available
 
 
+_hw_decode_cache: dict = {}  # source path -> bool, one probe per file
+_hw_decode_lock = threading.Lock()
+
+
+def hw_decode_args(video_path: str, at_sec: float = 0.0) -> list:
+    """Decode the source on the GPU (NVDEC) and hand the frames straight to NVENC.
+    Most sources are YouTube AV1, whose software decoder (libaom) costs ~4-5 cores per cut and starves Whisper;
+    on the GPU the same 60 s cut takes ~5 s of CPU instead of ~80 s (RTX 5070 Ti, 2026-11-18). Only for commands
+    without video filters. Probed once per file with a 1 s test, so a source NVDEC can't take (10-bit, odd codec)
+    falls back to CPU decoding."""
+    if not _check_nvenc_available():
+        return []
+    with _hw_decode_lock:
+        ok = _hw_decode_cache.get(video_path)
+        if ok is None:
+            args = ["-hwaccel", "cuda", "-hwaccel_output_format", "cuda"]
+            try:
+                r = subprocess.run(
+                    [FFMPEG_CMD, "-hide_banner", "-loglevel", "error", *args, "-ss", str(max(0.0, at_sec)),
+                     "-i", video_path, "-t", "1", "-an", "-c:v", "h264_nvenc", "-f", "null", "-"],
+                    capture_output=True, timeout=60,
+                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+                ok = r.returncode == 0
+            except Exception:
+                ok = False
+            _hw_decode_cache[video_path] = ok
+            log.info(f"GPU decode (NVDEC) {'bật' if ok else 'không dùng được'} cho {os.path.basename(video_path)}")
+    return ["-hwaccel", "cuda", "-hwaccel_output_format", "cuda"] if ok else []
+
+
 def video_encode_args(crf: int = 18) -> list:
     """Video-encode args, preferring GPU NVENC (RTX cards) over CPU libx264.
     `crf` is on the libx264 quality scale; NVENC's -cq runs ~1 point hotter
@@ -875,6 +905,7 @@ def _run_cutting(video_path: str, segments: list, transcript: list, output_folde
 
                 cmd = [
                     FFMPEG_CMD, "-y",
+                    *hw_decode_args(video_path, start_sec),
                     "-ss", str(start_sec),
                     "-i", video_path,
                     "-t", str(duration),
@@ -1255,6 +1286,7 @@ def _run_multi_cutting(segments: list, output_folder: str, theme: str = ""):
 
                 cmd = [
                     FFMPEG_CMD, "-y",
+                    *hw_decode_args(video_path, start_sec),
                     "-ss", str(start_sec),
                     "-i", video_path,
                     "-t", str(duration),

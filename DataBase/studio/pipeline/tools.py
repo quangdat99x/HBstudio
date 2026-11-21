@@ -14,9 +14,11 @@ from .. import config
 
 log = logging.getLogger("studio.tools")
 
+# "python": a fixed interpreter (a tool's .venv); "modules": no fixed one, config.cutter_python(modules) picks the Python
+# that really imports these (_pyfind). Either way the tool's own .venv wins when it exists (ensure_tool).
 TOOLS = {
-    "downloader": {"dir": config.DOWNLOADER_DIR, "port": config.PORT_DOWNLOADER, "type": "socketio", "python": config.PY_CUTTER},
-    "cutter": {"dir": config.CUTTER_DIR, "port": config.PORT_CUTTER, "type": "flask", "python": config.PY_CUTTER},
+    "downloader": {"dir": config.DOWNLOADER_DIR, "port": config.PORT_DOWNLOADER, "type": "socketio", "modules": config.PY_MODULES_DOWNLOADER},
+    "cutter": {"dir": config.CUTTER_DIR, "port": config.PORT_CUTTER, "type": "flask", "modules": config.PY_MODULES_CUTTER},
     "zoom": {"dir": config.ZOOM_DIR, "port": config.PORT_ZOOM, "type": "flask", "python": config.PY_ZOOM},
     "creater": {"dir": config.CREATER_DIR, "port": config.PORT_CREATER, "type": "flask", "python": config.PY_ZOOM},
 }
@@ -40,10 +42,15 @@ def ensure_tool(name: str, timeout: int = 90) -> str:
     tool = TOOLS[name]
     if port_open(tool["port"]):
         return base_url(name)
-    python = tool["python"] if Path(tool["python"]).exists() else "python"
     venv = Path(tool["dir"]) / ".venv" / "Scripts" / "python.exe"
     if venv.exists():
         python = str(venv)
+    elif tool.get("modules"):
+        python = config.cutter_python(tool["modules"])
+        if python is None:
+            raise RuntimeError(f"Không bật được {name}: " + config.python_missing(tool["modules"]))
+    else:
+        python = tool["python"] if Path(tool["python"]).exists() else "python"
     config.LOG_DIR.mkdir(exist_ok=True)
     logf = open(config.LOG_DIR / f"tool-{name}.log", "a", encoding="utf-8", errors="replace")
     logf.write(f"\n===== {time.strftime('%Y-%m-%d %H:%M:%S')} start {name} (by studio) =====\n")

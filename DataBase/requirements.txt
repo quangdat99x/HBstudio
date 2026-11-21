@@ -1,0 +1,7 @@
+# Studio / DataBase (cổng 5004) chạy bằng DataBase\.venv (Python 3.12). Chỉ ghi thư viện mà chính Studio import.
+flask>=3.1
+requests>=2.32
+
+# Whisper, yt-dlp và việc bật Downloader / Cutter được Studio chạy bằng MỘT PYTHON KHÁC (studio/config.py chọn qua
+# _pyfind.py ở gốc repo — xem THU-VIEN.md mục 3). Python đó cần faster-whisper, av<19, yt-dlp, flask, flask-socketio
+# (đã ghi trong requirements.txt của Video Cutter / Youtube Dowloader); không cài vào .venv này.

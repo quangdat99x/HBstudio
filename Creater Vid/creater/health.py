@@ -70,13 +70,17 @@ def checks() -> list[dict]:
         out.append(_item("bgremove", "Tách nền trên máy (BiRefNet, miễn phí)", "error", f"không thấy {bg}",
                          hint="venv có torch + transformers + pymatting (xem E:\\Tool\\bgremove)"))
     # whisper
-    wp = Path(db.get_setting("whisper_python"))
-    if wp.exists():
-        ok_w, msg = _run([str(wp), "-c", "import faster_whisper; print(faster_whisper.__version__)"], timeout=60)
+    # the setting when that Python imports faster_whisper, else the first Python on this machine that does (_pyfind)
+    wp_setting = db.get_setting("whisper_python")
+    wp = config.whisper_python(wp_setting)
+    if wp:
+        ok_w, msg = _run([wp, "-c", "import faster_whisper; print(faster_whisper.__version__)"], timeout=60)
+        note = "" if not wp_setting.strip() or Path(wp_setting.strip()) == Path(wp) else f" (cài đặt {wp_setting.strip()} không có faster-whisper, tự chọn Python khác)"
         out.append(_item("whisper", "Whisper (canh lời dẫn, kiểm tra giọng)", "ok" if ok_w else "warn",
-                         f"faster-whisper {msg} · {wp}" if ok_w else f"{wp} chưa có faster-whisper"))
+                         (f"faster-whisper {msg} · {wp}" if ok_w else f"{wp}: {msg[:200]}") + note))
     else:
-        out.append(_item("whisper", "Whisper (canh lời dẫn, kiểm tra giọng)", "warn", f"không thấy {wp}"))
+        out.append(_item("whisper", "Whisper (canh lời dẫn, kiểm tra giọng)", "warn", config.whisper_missing(wp_setting)[:600],
+                         hint="Cài faster-whisper, ctranslate2, av vào một Python trên máy, hoặc điền Python có sẵn vào ô Python có faster-whisper"))
     # projects folder and disk space
     root = store.root()
     try:

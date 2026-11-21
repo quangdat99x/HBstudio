@@ -1,0 +1,12 @@
+# Lồng Tiếng / voice-dub (cổng 5013) không có .venv: chạy bằng Python của Tool Manager (hiện Python 3.14), các dòng
+# này được cài vào Python đó.
+flask>=3.1
+numpy>=1.26
+# Whisper: dub.py chạy video-cutter-portable\whisper_worker.py bằng CHÍNH Python này (python.exe cùng thư mục),
+# nên Python này còn cần đủ thư viện của worker đó (xem video-cutter-portable/requirements.txt):
+faster-whisper>=1.2
+# faster-whisper 1.2.1 gọi av.open(metadata_errors=...), PyAV 19 đã bỏ
+av<19
+
+# ElevenLabs gọi qua urllib, dịch qua Claude CLI (claude-cli\), ffmpeg dùng chung của Video Cutter: không cần pip thêm.
+# Whisper trên GPU cần wheel nvidia-cublas-cu12 / nvidia-cudnn-cu12 trên PATH (tùy chọn, thiếu thì chạy CPU).

@@ -50,7 +50,7 @@ out/                 renders, stills, review sheets
 | JRE quote clip | `node scripts/clip.mjs <zoomed_clip.mp4> <startInFile> <endInFile> public/clips/q01.mp4` |
 | Feather physics | `node scripts/feather-test.mjs` (ASCII path), `node scripts/feather-search.mjs` (tune) |
 
-Renders take ~1 min per 30 s on this PC (i9-10900 + RTX 4060, concurrency 6). `--gl=angle` is required.
+Renders take ~37 s per 1,200 frames on this PC (i7-14700 + RTX 5070 Ti 16 GB, `--concurrency=8`, measured 2026-11-18). `--gl=angle` is required.
 
 ## Stage and camera
 

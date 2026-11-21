@@ -1,0 +1,14 @@
+# Creater Vid (cổng 5010) chạy bằng "Creater Vid\.venv" (Python 3.12). Chỉ ghi thư viện mà app / creater/*.py import.
+flask>=3.1
+# Đăng YouTube qua GPM Login (creater/yt_gpm.py): chỉ nối CDP vào trình duyệt GPM đang mở, không cần `playwright install`
+playwright>=1.64
+# Telegram (creater/tg.py)
+telethon>=1.45
+
+# Các script sau KHÔNG chạy bằng .venv này mà bằng Python khác (cài đặt trong app, creater/config.py):
+# - engine/scripts/cutout.py, parallax/*.py, engine/templates/news-map/build_maps.py: "bgremove_python" ($BGREMOVE_PY)
+#   = bgremove\.venv — torch CUDA, torchvision, transformers, pymatting, scipy, opencv, pillow, numpy
+#   (xem bgremove/requirements.txt).
+# - engine/scripts/voice-build.py: "whisper_python" ($WHISPER_PY; để trống thì creater/config.py dò qua _pyfind.py)
+#   — faster-whisper, av<19, numpy (đã ghi trong video-cutter-portable/requirements.txt).
+# Engine dựng phim (Remotion) là Node.js: `npm install` trong engine\, không qua pip.

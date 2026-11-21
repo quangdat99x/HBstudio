@@ -13,18 +13,15 @@ import csv
 import logging
 import re
 import uuid
+from pathlib import Path
 from typing import Optional
 
 from . import config, db
-from .util import now_iso
+from .util import check_youtube_url, now_iso, youtube_video_id
 
 log = logging.getLogger("studio.link_queue")
 
 _URL_RE = re.compile(r'https?://[^\s<>"\']+')
-_ID_RES = (
-    re.compile(r"(?:v=|/shorts/|/live/|/embed/)([A-Za-z0-9_-]{11})"),
-    re.compile(r"youtu\.be/([A-Za-z0-9_-]{11})"),
-)
 STATUS_VI = {"pending": "Chưa tải", "downloading": "Đang tải", "done": "Xong", "error": "Lỗi"}
 
 
@@ -52,11 +49,7 @@ def ensure_schema(conn) -> None:
 
 # ---------------------------------------------------------------- helpers
 def video_id_of(url: str) -> str:
-    for rx in _ID_RES:
-        m = rx.search(url)
-        if m:
-            return m.group(1)
-    return url.strip()
+    return youtube_video_id(url) or url.strip()
 
 
 def extract_urls(text: str) -> list[str]:
@@ -109,8 +102,12 @@ def add(text: str, podcast_id: Optional[str]) -> dict:
     history = _downloader_history()
     known = {r["video_id"] for r in db.rows("SELECT video_id FROM link_queue")}
     added = already_done = skipped = 0
+    rejected: list[str] = []
     with db.tx() as c:
         for url in urls:
+            if check_youtube_url(url):          # link ảnh thumbnail/preview, kênh hay playlist: không phải video
+                rejected.append(url)
+                continue
             vid = video_id_of(url)
             if vid in known:
                 skipped += 1
@@ -125,7 +122,13 @@ def add(text: str, podcast_id: Optional[str]) -> dict:
             added += 1
             if prev:
                 already_done += 1
-    return {"added": added, "already_done": already_done, "skipped": skipped}
+    out = {"added": added, "already_done": already_done, "skipped": skipped, "rejected": len(rejected)}
+    if rejected:
+        out["warning"] = (f"Bỏ qua {len(rejected)} link không phải link video YouTube (link ảnh thumbnail/preview, "
+                          "kênh hay playlist): " + "; ".join(u[:80] for u in rejected[:3]))
+    if not added and not skipped and rejected:
+        out["error"] = check_youtube_url(rejected[0])
+    return out
 
 
 def update(item_id: str, **fields) -> Optional[dict]:
@@ -165,10 +168,23 @@ def start(item_id: str, orch, podcast_id: Optional[str] = None) -> dict:
 
     def _done(path, res, error):
         if error:
-            update(item_id, status="error", error=str(error)[:500], done_at=None)
+            # file đã tải về (lỗi ở bước xếp show) thì giữ đường dẫn: "Tải lại" sau khi chọn show sẽ không tải lại
+            update(item_id, status="error", error=str(error)[:500], done_at=None,
+                   **({"filepath": str(path), "title": path.name} if path else {}))
             return
         update(item_id, status="done", error=None, done_at=now_iso(), title=path.name if path else item.get("title"),
                filepath=str(path) if path else None, episode_id=(res or {}).get("episode_id"))
+
+    # Video đã nằm trên máy từ lần tải trước (chỉ lỗi xếp show): đưa thẳng vào pipeline, không tải lại.
+    existing = Path(item["filepath"]) if item.get("filepath") else None
+    if existing and existing.exists() and item["status"] == "error":
+        res = orch.intake_file(existing, pid)
+        if res.get("error"):
+            update(item_id, status="error", error=res["error"], podcast_id=pid)
+            return res
+        update(item_id, status="done", error=None, done_at=now_iso(), podcast_id=pid, title=existing.name,
+               episode_id=res.get("episode_id"))
+        return {"message": f"File đã có sẵn, đã đưa vào pipeline: {res.get('episode_id')}", "item": get(item_id)}
 
     res = orch.intake_url(item["url"], pid, on_result=_done)
     if res.get("error"):
@@ -176,3 +192,11 @@ def start(item_id: str, orch, podcast_id: Optional[str] = None) -> dict:
         return res
     update(item_id, status="downloading", error=None, podcast_id=pid, job_id=res.get("job_id"))
     return {"message": "Đang tải, xong sẽ tự vào pipeline và đánh dấu Xong.", "item": get(item_id)}
+
+
+def set_show(item_id: str, podcast_id: Optional[str]) -> Optional[dict]:
+    """Đổi show của một mục chưa xong (chọn trên dòng)."""
+    item = get(item_id)
+    if not item or item["status"] == "downloading":
+        return None
+    return update(item_id, podcast_id=(podcast_id or "").strip().upper() or None)
