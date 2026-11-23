@@ -134,6 +134,109 @@ def restore_segments(ids: list[int]) -> dict:
     return {"restored": len(rows), "missing_clips": sum(1 for s in rows if not (s["clip_path"] and Path(s["clip_path"]).exists()))}
 
 
+# Rows of one episode's segments (children first: compilation_items, publications and docext_jobs have no cascade).
+_SEGMENT_TABLES = ("segment_titles", "segment_search", "segment_topics", "segment_themes", "segment_entities",
+                   "compilation_items", "publications", "docext_jobs")
+# Rows keyed by the episode id. Compile jobs and topic scans are kept: they are other videos and read episodes
+# through LEFT JOIN, so their old items only lose the guest name.
+_EPISODE_TABLES = ("transcript_lines", "job_events", "jobs", "link_queue", "portable_imports", "episode_views")
+
+
+def episode_files(ep: dict) -> list[Path]:
+    """Every file and folder on disk that belongs to the episode only: full video and its sidecars (transcript …),
+    cutlist, clip folder (clips, zoomed clips, thumbnails), documentary files of its segments and its work folders."""
+    from .pipeline import cut as cut_stage
+    from . import paths
+    found: list[Path] = []
+
+    def add(p) -> None:
+        if p and Path(p).exists() and Path(p) not in found:
+            found.append(Path(p))
+
+    video = Path(ep["video_path"]) if ep.get("video_path") else None
+    add(video)
+    if video and video.parent.exists():
+        for f in video.parent.iterdir():                    # <stem>.transcript.json, <stem>.srt …
+            if f.is_file() and f.name.startswith(video.stem + "."):
+                add(f)
+    add(ep.get("transcript_path"))
+    add(ep.get("cutlist_path"))
+    roots = {paths.clips_dir().resolve(), paths.output_dir().resolve(), config.WORK_DIR.resolve()}
+    if video:
+        roots.add(video.parent.resolve())
+    try:
+        folder = cut_stage.episode_clip_folder(ep) if ep.get("video_path") or ep.get("clip_folder") else None
+    except Exception:  # noqa: BLE001
+        folder = None
+    if folder and folder.is_dir() and folder.resolve() not in roots:   # never a shared root folder
+        add(folder)
+    segs = db.rows("SELECT * FROM segments WHERE episode_id=?", (ep["id"],))
+    for s in segs:
+        for col in (*FILE_COLUMNS, "cutlist_path"):
+            add(s.get(col))
+    ids = [s["id"] for s in segs]
+    if ids:
+        for d in db.rows(f"SELECT hooked_path, doc_path, final_path FROM docext_jobs WHERE segment_id IN "
+                         f"({','.join('?' * len(ids))})", ids):
+            for p in d.values():
+                add(p)
+    add(config.WORK_DIR / ep["id"])
+    titles_dir = config.WORK_DIR / "titles"
+    if titles_dir.is_dir():
+        for d in titles_dir.glob(f"{ep['id']}_*"):           # work\titles\<episode>_<rank>
+            add(d)
+    # a file inside a folder that is trashed anyway needs no move of its own
+    return [p for p in found if not any(q != p and q.is_dir() and q in p.parents for q in found)]
+
+
+def delete_episode(episode_id: str) -> dict:
+    """Delete an episode for good: its files go to the Recycle Bin, every database row of it is removed."""
+    ep = db.row("SELECT * FROM episodes WHERE id=?", (episode_id.upper(),))
+    if not ep:
+        return {"error": f"không có tập {episode_id}"}
+    busy = db.scalar("SELECT COUNT(*) FROM segment_titles t JOIN segments s ON s.id=t.segment_id "
+                     "WHERE s.episode_id=? AND t.status IN ('queued','running')", (ep["id"],))
+    if busy:
+        return {"error": "tập này đang có lượt viết title/thumbnail, hủy lượt đó trước khi xóa"}
+    trashed, errors = [], []
+    for p in episode_files(ep):                         # outside the DB transaction: moving files can take a moment
+        try:
+            send_to_trash(p)
+            trashed.append(str(p))
+        except OSError as e:
+            errors.append(f"{p.name}: {e}")
+    if errors:      # keep the rows so the episode stays visible and the delete can be retried
+        return {"error": "không chuyển được một số file vào Thùng rác, chưa xóa dữ liệu tập: " + "; ".join(errors),
+                "trashed": trashed}
+    ids = [r["id"] for r in db.rows("SELECT id FROM segments WHERE episode_id=?", (ep["id"],))]
+    marks = ",".join("?" * len(ids))
+    seeded = [r["id"] for r in db.rows(f"SELECT id FROM compile_jobs WHERE seed_segment_id IN ({marks})", ids)] if ids else []
+    conn = db.get_conn()
+    # compile_jobs.seed_segment_id is NOT NULL: a compilation opened by a clip of this episode keeps its row and its
+    # built video (it is another video), it only cannot be rebuilt. The check is off for this one delete only.
+    conn.execute("PRAGMA foreign_keys=OFF")
+    try:
+        _delete_rows(conn, ep["id"], ids, marks)
+    finally:
+        conn.execute("PRAGMA foreign_keys=ON")
+    return {"ok": True, "episode": ep["id"], "segments": len(ids), "trashed": trashed, "compile_jobs_kept": seeded}
+
+
+def _delete_rows(conn, episode_id: str, ids: list[int], marks: str) -> None:
+    with db.tx(conn) as c:
+        if ids:
+            for t in _SEGMENT_TABLES:
+                c.execute(f"DELETE FROM {t} WHERE segment_id IN ({marks})", ids)
+            c.execute("DELETE FROM segments WHERE episode_id=?", (episode_id,))
+        for t in _EPISODE_TABLES:
+            if t == "job_events":
+                c.execute("DELETE FROM job_events WHERE job_id IN (SELECT id FROM jobs WHERE episode_id=?)", (episode_id,))
+            else:
+                c.execute(f"DELETE FROM {t} WHERE episode_id=?", (episode_id,))
+        c.execute("DELETE FROM episodes WHERE id=?", (episode_id,))
+        c.execute("INSERT INTO segments_fts(segments_fts) VALUES('rebuild')")
+
+
 def restore(backup_path: Path) -> dict:
     """Copy a backup back over the live database (a safety backup of the current state is taken first)."""
     backup_path = Path(backup_path)

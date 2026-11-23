@@ -19,7 +19,7 @@
   <div class="card-header"><h2>{{ p.name }} <span class="muted">· {{ p.id }}{{ ' · bổ trợ' if support }} · {{ rows|length }} tập</span></h2>
     {% if support %}<span class="small muted">{{ ('skill chọn nội dung: ' ~ p.select_skill) if p.select_skill else 'chỉ transcript' }}</span>{% endif %}</div>
   <table class="table">
-    <thead><tr><th>Tập</th>{% if support %}<th>Tên tập</th>{% endif %}<th>Khách mời</th><th>Stage</th><th>Highlight</th><th>Hook</th><th>Đã cắt</th><th>Đã zoom</th><th>Có phân tích</th>{% if not support %}<th>Video</th>{% endif %}</tr></thead>
+    <thead><tr><th>Tập</th>{% if support %}<th>Tên tập</th>{% endif %}<th>Khách mời</th><th>Stage</th><th>Highlight</th><th>Hook</th><th>Đã cắt</th><th>Đã zoom</th><th>Có phân tích</th>{% if not support %}<th>Video</th>{% endif %}<th></th></tr></thead>
     <tbody>
     {% for e in rows %}
       <tr>
@@ -29,6 +29,8 @@
         <td><span class="badge stage-{{ (e.stage or 'new').split(':')[0] }}">{{ e.stage }}</span></td>
         <td>{{ e.highlights }}</td><td>{{ e.hooks }}</td><td>{{ e.cut }}</td><td>{{ e.zoomed }}</td><td>{{ e.analysed }}</td>
         {% if not support %}<td class="small muted">{{ e.source_video or '—' }}</td>{% endif %}
+        <td><button class="btn btn-tiny btn-danger" data-label="{{ e.guest or e.title or e.source_video or '' }}" title="Xóa tập: video, transcript, cutlist, clip, thumbnail và toàn bộ dữ liệu"
+          onclick="deleteEpisode('{{ e.id }}', this.dataset.label)">🗑 Xóa</button></td>
       </tr>
     {% endfor %}
     </tbody>

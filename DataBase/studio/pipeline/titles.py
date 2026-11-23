@@ -138,9 +138,14 @@ def _segment_title_skill(segment_id: int) -> str:
     return title_skill_for(db.scalar("SELECT episode_id FROM segments WHERE id=?", (segment_id,)) or "")
 
 
+# Shared 3-panel template (host left, guest right, keyword image in the middle) that JRE, POP, TUCKER and LEX use.
+DEFAULT_THUMB_TEMPLATE = "DAHVNt9L56k"
+
+
 def thumb_template(ep) -> str:
-    """Canva template of the show's thumbnails ('' = the show has none: mocks only, no Canva)."""
-    return (podcasts.for_episode(ep).get("thumb_template") or "").strip()
+    """Canva template of the show's thumbnails. A show without its own (BOTRO, WHYFILES, a newly added show) uses the
+    shared 3-panel template, so every version still gets a Canva copy to edit by hand instead of a mock only."""
+    return (podcasts.for_episode(ep).get("thumb_template") or "").strip() or DEFAULT_THUMB_TEMPLATE
 
 
 def thumb_paths(seg: dict, ep: dict, folder: Path | None = None, version: int | None = None) -> dict:
@@ -901,13 +906,6 @@ def _canva_draft(run: dict, seg: dict, ep: dict, work: Path, out_json: Path, fol
                  update, stop_flag) -> tuple[dict, float | None, dict]:
     """Second turn of a new version: put its mock on its own Canva copy (link in the JSON) so the user can edit it by
     hand. A failure only adds a warning: the version and its mock stay usable, approval then builds the copy itself."""
-    if not thumb_template(ep):
-        data = _read_result(out_json, run["id"]) or {}
-        data.update(folder=str(folder), version=version)
-        data["warnings"] = [*normalize(data)["warnings"],
-                            "show này chưa có template Canva (Cài đặt → Show podcast): chỉ có bản mock, chưa lên Canva"]
-        write_json(out_json, data)
-        return data, None, {}
     update("đẩy bản mock lên Canva để sửa tay…")
     log_path = work / f"canva_{run['id']}.jsonl"
     try:
@@ -973,8 +971,6 @@ def run_thumb(run: dict, stop_flag=None) -> dict:
         folder, version = Path(pdata["folder"]), pdata.get("version")
         if not (folder / "thumb_plan.json").exists() or not (folder / "mock.jpg").exists():
             raise RuntimeError("bản này không có plan/mock để đẩy lên Canva")
-        if not thumb_template(ep):
-            raise RuntimeError("show này chưa có template Canva (Cài đặt → Show podcast), chưa đẩy lên Canva được")
         write_json(out_json, {k: v for k, v in pdata.items() if k not in _PER_VERSION_KEYS})
         job_id, update = _start(run["id"], seg, ep, f"đẩy thumbnail đoạn #{seg['rank']} lên Canva (bản #{parent['id']})")
         data, _, cres = _canva_draft(run, seg, ep, work, out_json, folder, version, update, stop_flag)
@@ -990,8 +986,6 @@ def run_thumb(run: dict, stop_flag=None) -> dict:
         design_id = str(pdata.get("canva_design_id") or "").strip()
         if not design_id and (not (folder / "thumb_plan.json").exists() or not (folder / "mock.jpg").exists()):
             raise RuntimeError("bản này không có plan/mock để duyệt")
-        if not design_id and not thumb_template(ep):
-            raise RuntimeError("show này chưa có template Canva (Cài đặt → Show podcast), chưa duyệt lên Canva được")
         write_json(out_json, pdata)
         job_id, update = _start(run["id"], seg, ep, f"duyệt thumbnail đoạn #{seg['rank']} (bản #{parent['id']})")
         prompt = (build_export_prompt(seg, ep, out_json, folder, version, design_id) if design_id

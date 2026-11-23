@@ -340,6 +340,8 @@ def build(job_id: int) -> dict:
 def _seed(job: dict) -> dict:
     s = db.row("SELECT s.*, e.guest FROM segments s JOIN episodes e ON e.id=s.episode_id WHERE s.id=?",
                (job["seed_segment_id"],))
+    if not s:
+        raise RuntimeError("đoạn mở đầu của video tổng hợp này đã bị xóa cùng tập của nó, không dựng lại được")
     s["themes"] = [t[0] for t in db.get_conn().execute(
         "SELECT t.name FROM segment_topics st JOIN topics t ON t.id=st.topic_id WHERE st.segment_id=?", (s["id"],))]
     s["lines"] = _lines(s["episode_id"], s["start_sec"], s["end_sec"])

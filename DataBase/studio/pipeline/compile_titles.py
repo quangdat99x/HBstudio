@@ -210,6 +210,8 @@ def _run(job_id: int) -> None:
             raise RuntimeError(ready(job) or "thiếu file đầu vào")
         seed = db.row("SELECT s.*, e.guest FROM segments s JOIN episodes e ON e.id=s.episode_id WHERE s.id=?",
                       (job["seed_segment_id"],))
+        if not seed:
+            raise RuntimeError("đoạn mở đầu của video tổng hợp này đã bị xóa cùng tập của nó")
         compile_video._set(job_id, error=None, progress_msg="viết title tổng hợp: khởi động")
         prompt = build_prompt(job, seed, _skill_text(), p)
         (work / "title_prompt.md").write_text(prompt, encoding="utf-8")

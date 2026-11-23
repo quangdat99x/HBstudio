@@ -115,3 +115,19 @@ async function openFolder(path) { const r = await api('/api/open-folder', { path
   try { const s = await (await fetch('/api/stats')).json();
     document.getElementById('header-stats').textContent = `${s.episodes} tập · ${s.highlights} highlight · ${s.hooks} hook · ${s.zoomed} đã zoom · ${s.with_analysis} có phân tích`; } catch (e) {}
 })();
+
+// Delete a whole episode (every show): files go to the Recycle Bin, its database rows are removed for good.
+async function deleteEpisode(id, label, after) {
+  const msg = 'XÓA TẬP ' + id + (label ? ' (' + label + ')' : '') + '?\n\n' +
+    '• Video gốc, transcript, cutlist, thư mục clip (clip, zoom, thumbnail) → Thùng rác\n' +
+    '• Toàn bộ dữ liệu của tập trong Studio (highlight, hook, title, thumbnail, job) bị xóa hẳn, không khôi phục được\n\n' +
+    'Gõ mã tập để xác nhận:';
+  const typed = prompt(msg);
+  if (typed === null) return;
+  if (typed.trim().toUpperCase() !== id.toUpperCase()) { toast('Mã tập không khớp, chưa xóa'); return; }
+  toast('Đang xóa ' + id + '…');
+  const r = await api('/api/episodes/' + encodeURIComponent(id) + '/delete', {});
+  if (r.error) { alert(r.error); return; }
+  toast('Đã xóa ' + id + ': ' + r.segments + ' đoạn, ' + (r.trashed || []).length + ' file/thư mục vào Thùng rác');
+  setTimeout(after || (() => location.reload()), 1200);
+}

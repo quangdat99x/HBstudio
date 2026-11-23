@@ -14,7 +14,7 @@ from flask import Flask, abort, jsonify, redirect, render_template, request, sen
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from studio import channel_watch, config, db, devchat, export as export_mod, flow, guests, ingest, link_queue, maintenance, notify, paths, podcasts, search, tagging, yt_trends  # noqa: E402
+from studio import channel_watch, config, db, devchat, export as export_mod, flow, guests, ingest, link_queue, maintenance, notify, paths, podcasts, search, tagging, yt_trends, yt_views  # noqa: E402
 from studio.analysis import import_markdown, sections_for_display  # noqa: E402
 from studio.textfmt import md_to_html  # noqa: E402
 from studio.util import now_iso, parse_episode_name  # noqa: E402
@@ -204,7 +204,9 @@ def episode_page(episode_id):
     for s in deleted:
         s["has_clip"] = bool(s["clip_path"] and Path(s["clip_path"]).exists())
         s["has_zoom"] = bool(s["clip_zoomed_path"] and Path(s["clip_zoomed_path"]).exists())
+    yt_vid, yt_src = yt_views.find_video_id(ep)
     return render_template("episode.html", page="episodes", ep=ep, segments=highlights, profile=profile, jobs=jobs,
+                           yt=yt_views.latest(ep["id"]), yt_vid=yt_vid, yt_src=yt_src,
                            hook_transitions=hook_join.TRANSITIONS,
                            hook_transition=db.get_setting("hook_join_transition") or "fade",
                            docext_min=db.get_setting("docext_target_min") or "10",
@@ -853,6 +855,32 @@ def api_stop_episode(episode_id):
     if not orch:
         return jsonify({"error": "pipeline chưa sẵn sàng"}), 503
     return jsonify(orch.request_stop(episode_id.upper()))
+
+
+@app.route("/api/episodes/<episode_id>/views", methods=["POST"])
+def api_episode_views(episode_id):
+    """Read the original video's view count on YouTube now: {"url": optional link to use (and keep) for this episode}."""
+    eid = episode_id.upper()
+    url = ((request.json or {}).get("url") or "").strip()
+    if url:
+        res = yt_views.set_link(eid, url)
+        if res.get("error"):
+            return jsonify(res), 400
+    res = yt_views.refresh(eid)
+    return jsonify(res), (400 if res.get("error") else 200)
+
+
+@app.route("/api/episodes/<episode_id>/delete", methods=["POST"])
+def api_delete_episode(episode_id):
+    """Delete the whole episode: video, transcript, cutlist, clips, thumbnails → Recycle Bin; every DB row removed."""
+    eid = episode_id.upper()
+    orch = orchestrator()
+    if orch:
+        st = orch.status()
+        if eid in st.get("running", []) or eid in st.get("queue", []):
+            return jsonify({"error": f"{eid} đang chạy hoặc đang chờ trong pipeline, bấm Dừng trước khi xóa"}), 409
+    res = maintenance.delete_episode(eid)
+    return jsonify(res), (400 if res.get("error") else 200)
 
 
 @app.route("/api/pipeline")

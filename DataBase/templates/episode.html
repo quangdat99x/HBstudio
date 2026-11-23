@@ -12,6 +12,8 @@
       {% if ep.stage == 'reviewing' %}<button class="btn btn-small btn-primary" onclick="approve('{{ ep.id }}')">Duyệt cutlist</button>{% endif %}
       <button class="btn btn-small" onclick="runEpisode('{{ ep.id }}')">Chạy tiếp pipeline</button>
       <button class="btn btn-small btn-ghost" onclick="stopEpisode('{{ ep.id }}')">Dừng</button>
+      <button class="btn btn-small btn-danger" data-label="{{ ep.guest or ep.source_video or '' }}" title="Xóa video, transcript, cutlist, clip, thumbnail và toàn bộ dữ liệu của tập"
+        onclick="deleteEpisode('{{ ep.id }}', this.dataset.label, () => location.href = '/episodes?show={{ ep.podcast_id }}')">🗑 Xóa tập</button>
     </div>
   </div>
   <div class="card-body grid2">
@@ -20,6 +22,18 @@
       <div><b>Transcript:</b> {{ ep.transcript_path|basename or '—' }}</div>
       <div><b>Cutlist:</b> {{ ep.cutlist_path|basename or '—' }}</div>
       <div><b>Thời lượng:</b> {{ '%d phút'|format((ep.duration_sec or 0)//60) }}</div>
+      <div class="yt-views" style="margin-top:6px">
+        <b>YouTube:</b>
+        {% if yt %}<a href="{{ yt.url }}" target="_blank"><b>{{ '{:,}'.format(yt.views).replace(',', '.') }}</b> view</a>
+          {% if yt.gain is defined %}<span class="{{ 'ok' if yt.gain > 0 else 'muted' }} small">(+{{ '{:,}'.format(yt.gain).replace(',', '.') }} từ {{ (yt.prev_at or '')[:16]|replace('T', ' ') }})</span>{% endif %}
+          <span class="small muted">· {{ '{:,}'.format(yt.likes).replace(',', '.') ~ ' like · ' if yt.likes is not none }}{{ '{:,}'.format(yt.comments).replace(',', '.') ~ ' bình luận · ' if yt.comments is not none }}{{ ('đăng ' ~ yt.upload_vi ~ ' · ') if yt.upload_vi }}quét lúc {{ (yt.fetched_at or '')[:16]|replace('T', ' ') }}</span>
+        {% elif yt_vid %}<span class="small muted">chưa quét · video <a href="https://www.youtube.com/watch?v={{ yt_vid }}" target="_blank">{{ yt_vid }}</a> ({{ yt_src }})</span>
+        {% else %}<span class="small muted">chưa biết video gốc, dán link vào ô bên dưới</span>{% endif %}
+        <div class="row gap" style="margin-top:4px">
+          <button class="btn btn-small btn-primary" id="yt-refresh" onclick="refreshViews('{{ ep.id }}')">🔄 Cập nhật video</button>
+          <input class="input small" id="yt-link" style="max-width:320px" placeholder="{{ 'Link khác nếu sai video (tùy chọn)' if yt_vid else 'Link video gốc trên YouTube' }}">
+        </div>
+      </div>
       {% if ep.stage_error %}<div class="error">{{ ep.stage_error }}</div>{% endif %}
     </div>
     <div>
@@ -274,6 +288,15 @@ async function importAnalysis(ep){ const text=document.getElementById('analysis-
   document.getElementById('analysis-matched').innerHTML=(r.matched||[]).map(m=>`<li>“${esc((m.block||'').slice(0,50))}” → <a href="#seg-${m.segment_id}">${esc(m.segment_title)}</a></li>`).join('');
   if(r.attached) setTimeout(()=>location.reload(),2500); }
 async function runEpisode(id){ const r=await api('/api/episodes/'+id+'/run',{}); toast(r.error||r.message||'Đã đưa vào hàng đợi'); }
+async function refreshViews(id){
+  const btn=document.getElementById('yt-refresh'), url=document.getElementById('yt-link').value.trim();
+  btn.disabled=true; btn.textContent='⏳ Đang quét YouTube…';
+  const r=await api('/api/episodes/'+id+'/views',{url});
+  btn.disabled=false; btn.textContent='🔄 Cập nhật video';
+  if(r.error){ alert(r.error); return; }
+  toast(r.views.toLocaleString('vi-VN')+' view'+(r.gain!==undefined?' (+'+r.gain.toLocaleString('vi-VN')+')':''));
+  setTimeout(()=>location.reload(),800);
+}
 async function stopEpisode(id){ const r=await api('/api/episodes/'+id+'/stop',{}); toast(r.error||r.message||'Đã gửi lệnh dừng'); }
 let _docSeg=null;
 function docOpen(id, btn){
