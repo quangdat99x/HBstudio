@@ -44,7 +44,7 @@ from . import db
 
 log = logging.getLogger(__name__)
 SHOWS_FILE = Path(__file__).with_name("shows.json")
-_ROLE_FILE = Path(__file__).resolve().parents[2] / "_sync_main.json"     # C:\Tool\_sync_main.json
+_ROLE_FILE = Path(__file__).resolve().parents[2] / "_sync_main.json"     # <Tool>/_sync_main.json
 
 ID_RE = re.compile(r"^[A-Z][A-Z0-9]{1,15}$")
 _RE_EPISODE_ID = re.compile(r"^([A-Za-z][A-Za-z0-9]*)-(\d+)(?:-(\d{1,2}))?$")

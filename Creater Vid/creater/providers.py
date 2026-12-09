@@ -27,9 +27,16 @@ class ApiError(Exception):
 
 
 # ---------------------------------------------------------------- keys, settings
+# A caller with its own account (Hổ Báo Studio running gen.py) sets CREATER_OVERRIDE_<NAME> for that one process:
+# it wins over the Settings page, so the call spends the caller's credit and never touches Creater's keys.
+OVERRIDE_PREFIX = "CREATER_OVERRIDE_"
+
+
 def key(name: str) -> str:
-    """API key from the Settings page, else from the environment (ELEVENLABS_API_KEY, FAL_KEY)."""
-    return (db.get_setting(name) or "").strip() or os.environ.get(config.SECRET_ENV.get(name, ""), "").strip()
+    """API key of the calling process (CREATER_OVERRIDE_<NAME>), else the Settings page, else the environment
+    (ELEVENLABS_API_KEY, FAL_KEY)."""
+    return (os.environ.get(OVERRIDE_PREFIX + name.upper(), "").strip() or (db.get_setting(name) or "").strip()
+            or os.environ.get(config.SECRET_ENV.get(name, ""), "").strip())
 
 
 def has_key(name: str) -> bool:
@@ -166,7 +173,10 @@ EL_DEFAULT_BASE = "https://api.elevenlabs.io"
 
 def el_base() -> str:
     """ElevenLabs address from Settings (a reseller's), without a trailing /v1: the paths below carry it."""
-    base = (db.get_setting("elevenlabs_base_url") or "").strip().rstrip("/") or EL_DEFAULT_BASE
+    if os.environ.get(OVERRIDE_PREFIX + "ELEVENLABS_API_KEY", "").strip():     # the caller's own key: its own address
+        base = os.environ.get(OVERRIDE_PREFIX + "ELEVENLABS_BASE_URL", "").strip().rstrip("/") or EL_DEFAULT_BASE
+    else:
+        base = (db.get_setting("elevenlabs_base_url") or "").strip().rstrip("/") or EL_DEFAULT_BASE
     return base[:-3] if base.lower().endswith("/v1") else base
 
 
@@ -228,6 +238,8 @@ def _el_probe(k: str | None = None, base: str | None = None) -> dict:
 def el_check() -> dict:
     """Is the active key valid, which plan, how many characters are left this period."""
     res = _el_probe()
+    if os.environ.get(OVERRIDE_PREFIX + "ELEVENLABS_API_KEY", "").strip():
+        return res                          # the caller's own key: not one of Creater's, keep their status as is
     _save_status("elevenlabs", res)
     active = db.get_setting("elevenlabs_key_active") or ""
     keys = _el_keys_raw()

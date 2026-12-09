@@ -1,6 +1,6 @@
 # Creates the Tool Manager shortcuts and repairs the taskbar pin.
 # A pin made from the running window points at bare pythonw.exe, which opens nothing.
-# -LocalOnly writes only C:\Tool\Tool Manager.lnk (used for testing inside the Claude sandbox).
+# -LocalOnly writes only <Tool folder>\Tool Manager.lnk (used for testing inside the Claude sandbox).
 param([switch]$LocalOnly)
 
 $ErrorActionPreference = 'Stop'
@@ -89,8 +89,15 @@ if ($LocalOnly) { return }
 # Start-menu entry: Windows uses it to resolve future pins made from the running window.
 Write-ToolShortcut (Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\Tool Manager.lnk')
 
+$PinDir = Join-Path $env:APPDATA 'Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar'
+
+# A "Tool Manager" pin keeps the old folder after the Tool folder moved: point it at this one.
+$ToolPin = Join-Path $PinDir 'Tool Manager.lnk'
+$HasToolPin = Test-Path $ToolPin
+if ($HasToolPin) { Write-ToolShortcut $ToolPin }
+
 # Repair the existing pin in place, only if it really is the bare Python one.
-$Pin = Join-Path $env:APPDATA 'Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar\Python.lnk'
+$Pin = Join-Path $PinDir 'Python.lnk'
 if (Test-Path $Pin) {
     $cur = (New-Object -ComObject WScript.Shell).CreateShortcut($Pin)
     if ($cur.TargetPath -ieq $Pythonw -and -not $cur.Arguments) {
@@ -98,7 +105,7 @@ if (Test-Path $Pin) {
     } else {
         Write-Host "  --  Python.lnk has its own target, left alone: $($cur.TargetPath) $($cur.Arguments)"
     }
-} else {
+} elseif (-not $HasToolPin) {
     Write-Host '  --  No Python.lnk pin found. Pin "Tool Manager" from the Start menu instead.'
 }
 

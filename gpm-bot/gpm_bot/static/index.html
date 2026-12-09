@@ -1,0 +1,615 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GPM Bot</title>
+<style>
+:root{
+  --bg:#f5f6f8; --card:#fff; --line:#e3e6eb; --text:#1c2330; --muted:#6b7483; --accent:#0f766e; --accent-ink:#fff;
+  --accent-soft:#e0f2f0; --ok:#15803d; --ok-soft:#dcfce7; --err:#b91c1c; --err-soft:#fee2e2; --warn:#a16207; --warn-soft:#fef3c7;
+  --run:#1d4ed8; --run-soft:#dbeafe; --idle-soft:#eef0f3; --log-bg:#10151c; --log-text:#d5dbe3; --radius:10px;
+}
+@media (prefers-color-scheme:dark){:root{
+  --bg:#0f1318; --card:#171c23; --line:#2a313b; --text:#e6e9ee; --muted:#93a0b0; --accent:#2dd4bf; --accent-ink:#06211e;
+  --accent-soft:#12312e; --ok:#4ade80; --ok-soft:#12301d; --err:#f87171; --err-soft:#3a1616; --warn:#facc15; --warn-soft:#3a2f0b;
+  --run:#93c5fd; --run-soft:#152a4a; --idle-soft:#222933; --log-bg:#0a0d11; --log-text:#cfd6df;
+}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 "Segoe UI",system-ui,sans-serif}
+header{display:flex;align-items:center;gap:16px;padding:10px 20px;background:var(--card);border-bottom:1px solid var(--line);position:sticky;top:0;z-index:5}
+header h1{font-size:16px;margin:0;font-weight:650;letter-spacing:.2px}
+nav{display:flex;gap:4px;margin-left:8px}
+nav button{border:0;background:none;color:var(--muted);padding:7px 12px;border-radius:8px;font:inherit;cursor:pointer}
+nav button.on{background:var(--accent-soft);color:var(--accent);font-weight:600}
+.pills{margin-left:auto;display:flex;gap:8px;flex-wrap:wrap}
+.pill{display:inline-flex;align-items:center;gap:6px;padding:3px 10px;border-radius:999px;font-size:12.5px;background:var(--idle-soft);color:var(--muted);white-space:nowrap}
+.pill::before{content:"";width:7px;height:7px;border-radius:50%;background:currentColor}
+.pill.ok{background:var(--ok-soft);color:var(--ok)} .pill.err{background:var(--err-soft);color:var(--err)} .pill.warn{background:var(--warn-soft);color:var(--warn)}
+main{padding:16px 20px;max-width:1500px;margin:0 auto}
+.grid{display:grid;grid-template-columns:minmax(300px,380px) 1fr;gap:16px;align-items:start}
+@media (max-width:900px){.grid{grid-template-columns:1fr}}
+.card{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:14px 16px}
+.card h2{font-size:13px;text-transform:uppercase;letter-spacing:.6px;color:var(--muted);margin:0 0 10px;font-weight:650}
+.stack{display:flex;flex-direction:column;gap:16px;min-width:0}
+input[type=text],input[type=number],input[type=password],select,textarea{
+  width:100%;padding:7px 10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--text);font:inherit}
+input:focus,select:focus,textarea:focus,button:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+label.f{display:block;font-size:12.5px;color:var(--muted);margin-bottom:4px}
+.row{display:flex;gap:10px;align-items:end;flex-wrap:wrap}
+.row>div{flex:1;min-width:120px}
+button.btn{border:1px solid var(--line);background:var(--card);color:var(--text);padding:8px 14px;border-radius:8px;font:inherit;cursor:pointer;white-space:nowrap}
+button.btn:hover{border-color:var(--accent)}
+button.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-ink);font-weight:650}
+button.danger{background:var(--err);border-color:var(--err);color:#fff;font-weight:650}
+button:disabled{opacity:.5;cursor:not-allowed}
+.plist{max-height:calc(100vh - 360px);min-height:220px;overflow:auto;border:1px solid var(--line);border-radius:8px;margin-top:10px}
+.pitem{display:flex;gap:10px;align-items:center;padding:7px 10px;border-bottom:1px solid var(--line);cursor:pointer}
+.pitem:last-child{border-bottom:0}
+.pitem:hover{background:var(--idle-soft)}
+.pitem .nm{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pitem .nt{color:var(--muted);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pitem .meta{min-width:0;flex:1}
+.tag{font-size:11.5px;padding:1px 7px;border-radius:6px;background:var(--idle-soft);color:var(--muted);white-space:nowrap}
+.tag.noproxy{background:var(--warn-soft);color:var(--warn)}
+.hint{color:var(--muted);font-size:12.5px}
+.switch{display:flex;gap:10px;align-items:flex-start;padding:10px;border:1px solid var(--line);border-radius:8px;cursor:pointer}
+.switch input{margin-top:3px;accent-color:var(--accent);width:16px;height:16px}
+table{width:100%;border-collapse:collapse}
+th{font-size:12px;text-align:left;color:var(--muted);font-weight:600;padding:6px 8px;border-bottom:1px solid var(--line);white-space:nowrap}
+td{padding:8px;border-bottom:1px solid var(--line);vertical-align:top}
+tr:last-child td{border-bottom:0}
+.chip{display:inline-block;padding:2px 9px;border-radius:999px;font-size:12px;font-weight:600;white-space:nowrap}
+.chip.queued{background:var(--idle-soft);color:var(--muted)} .chip.running{background:var(--run-soft);color:var(--run)}
+.chip.done{background:var(--ok-soft);color:var(--ok)} .chip.error{background:var(--err-soft);color:var(--err)} .chip.cancelled{background:var(--warn-soft);color:var(--warn)}
+.bar{height:6px;background:var(--idle-soft);border-radius:4px;overflow:hidden;margin-top:6px;min-width:120px}
+.bar i{display:block;height:100%;background:var(--accent);transition:width .4s}
+.log{background:var(--log-bg);color:var(--log-text);font:12.5px/1.5 Consolas,"Cascadia Mono",monospace;border-radius:8px;padding:10px 12px;height:280px;overflow:auto;white-space:pre-wrap;word-break:break-word}
+.log .WARNING{color:#fbbf24} .log .ERROR{color:#f87171}
+a{color:var(--accent)}
+.empty{color:var(--muted);padding:18px;text-align:center}
+.tablewrap{overflow-x:auto}
+.detail td:nth-child(5){min-width:340px} .detail td:nth-child(4){min-width:200px}
+.sec{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:16px}
+.toast{position:fixed;right:20px;bottom:20px;background:var(--text);color:var(--bg);padding:10px 14px;border-radius:8px;opacity:0;transition:opacity .25s;pointer-events:none;max-width:420px}
+.toast.show{opacity:1}
+.savebar{position:sticky;bottom:0;display:flex;gap:12px;align-items:center;margin-top:16px;padding:12px 0;background:var(--bg);border-top:1px solid var(--line);color:var(--warn);font-weight:600}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<header>
+  <h1>GPM Bot</h1>
+  <nav>
+    <button data-tab="run" class="on">Chạy</button>
+    <button data-tab="results">Kết quả</button>
+    <button data-tab="settings">Cài đặt</button>
+  </nav>
+  <div class="pills">
+    <span id="pillGpm" class="pill">GPM Login: đang kiểm tra</span>
+    <span id="pillAi" class="pill">AI</span>
+  </div>
+</header>
+
+<main>
+<!-- ============================ CHẠY ============================ -->
+<section id="tab-run" class="grid">
+  <div class="card">
+    <h2>Profile</h2>
+    <div class="row">
+      <div style="flex:2"><input id="q" type="text" placeholder="Tìm theo tên hoặc ghi chú" aria-label="Tìm profile"></div>
+      <div><select id="grp" aria-label="Nhóm"></select></div>
+    </div>
+    <div class="row" style="margin-top:10px;align-items:center">
+      <label style="display:flex;gap:8px;align-items:center;cursor:pointer;flex:none"><input id="all" type="checkbox"> Chọn tất cả đang hiện</label>
+      <span id="selCount" class="hint" style="margin-left:auto;flex:none">Đã chọn 0</span>
+      <button id="reload" class="btn" style="flex:none;padding:4px 10px" title="Tải lại danh sách từ GPM Login">Tải lại</button>
+    </div>
+    <div id="plist" class="plist"><div class="empty">Đang tải danh sách profile</div></div>
+    <button id="attach" class="btn" style="width:100%;margin-top:10px" title="Gắn cho mỗi profile đã chọn một proxy Webshare sống, không trùng proxy đang dùng ở profile nào">Gắn proxy</button>
+    <p id="attachMsg" class="hint" style="margin:6px 0 0" role="status"></p>
+  </div>
+
+  <div class="stack">
+    <div class="card">
+      <h2>Tác vụ</h2>
+      <div class="row">
+        <div style="flex:3"><label class="f" for="task">Tác vụ</label><select id="task"></select></div>
+        <div><label class="f" for="conc">Số profile chạy cùng lúc</label><input id="conc" type="number" min="1" max="10"></div>
+      </div>
+      <p id="taskDesc" class="hint" style="margin:8px 0 12px"></p>
+      <div id="params" class="row"></div>
+      <label class="switch" style="margin-top:12px">
+        <input id="dry" type="checkbox">
+        <span><b>Chạy thử</b><br><span id="dryHint" class="hint"></span></span>
+      </label>
+      <div class="row" style="margin-top:14px;align-items:center">
+        <button id="go" class="btn primary" style="flex:none">Chạy</button>
+        <button id="stop" class="btn danger" style="flex:none" hidden>Dừng</button>
+        <button id="saveJobs" class="btn" style="flex:none" title="Lưu lựa chọn hiện tại để chạy bằng lệnh python run.py">Lưu vào jobs.csv</button>
+        <span id="eta" class="hint"></span>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Tiến độ</h2>
+      <div class="tablewrap"><table>
+        <thead><tr><th>Profile</th><th>Trạng thái</th><th>Bước hiện tại</th><th>Thời gian</th><th>Kết quả</th></tr></thead>
+        <tbody id="jobs"><tr><td colspan="5" class="empty">Chưa có lượt chạy nào</td></tr></tbody>
+      </table></div>
+    </div>
+
+    <div class="card">
+      <h2>Nhật ký</h2>
+      <div id="log" class="log" aria-live="polite"></div>
+    </div>
+  </div>
+</section>
+
+<!-- ============================ KẾT QUẢ ============================ -->
+<section id="tab-results" hidden>
+  <div class="stack">
+    <div class="card">
+      <div class="row" style="align-items:center;margin-bottom:8px">
+        <h2 style="margin:0;flex:1">Các lần chạy đã lưu</h2>
+        <button id="openOut" class="btn" style="flex:none">Mở thư mục output</button>
+      </div>
+      <div class="tablewrap"><table>
+        <thead><tr><th>Thời điểm</th><th>Profile</th><th>Từ khóa</th><th>Số bài</th><th>Google Sheet</th><th></th></tr></thead>
+        <tbody id="resList"></tbody>
+      </table></div>
+    </div>
+    <div id="resDetail" class="card" hidden>
+      <h2 id="resTitle"></h2>
+      <div class="tablewrap"><table class="detail">
+        <thead><tr><th>STT</th><th>Ngày đăng</th><th>Nguồn</th><th>Tiêu đề bài</th><th>Tóm tắt nội dung</th><th>Link</th><th>Ghi chú</th></tr></thead>
+        <tbody id="resRows"></tbody>
+      </table></div>
+      <h2 style="margin-top:16px">Tổng hợp</h2>
+      <table><tbody id="resSynth"></tbody></table>
+    </div>
+  </div>
+</section>
+
+<!-- ============================ CÀI ĐẶT ============================ -->
+<section id="tab-settings" hidden>
+  <div class="sec">
+    <div class="card">
+      <h2>GPM Login</h2>
+      <label class="f" for="sGpm">Địa chỉ Local API</label>
+      <input id="sGpm" type="text" placeholder="http://127.0.0.1:9495">
+      <p class="hint">Xem trong GPM Login, mục API. Bấm Lưu rồi xem trạng thái ở góc trên bên phải.</p>
+      <label style="display:flex;gap:8px;align-items:center;cursor:pointer"><input id="sKeep" type="checkbox"> Không tắt profile đang được mở sẵn từ trước</label>
+    </div>
+    <div class="card">
+      <h2>AI tóm tắt</h2>
+      <div class="row">
+        <div><label class="f" for="sProv">Nhà cung cấp</label>
+          <select id="sProv"><option value="claude_cli">Claude (tài khoản đang đăng nhập, không cần key)</option><option value="anthropic">Anthropic API (cần key)</option><option value="openai">OpenAI</option><option value="none">Tắt AI</option></select></div>
+        <div><label class="f" for="sModel">Model</label><input id="sModel" type="text"></div>
+      </div>
+      <div style="margin-top:10px"><label class="f" for="sKey">API key</label>
+        <input id="sKey" type="password" autocomplete="off"></div>
+      <p id="aiHint" class="hint"></p>
+      <button id="testAi" class="btn">Kiểm tra AI</button>
+    </div>
+    <div class="card">
+      <h2>Đọc bài giống người</h2>
+      <div class="row">
+        <div><label class="f" for="sRmin">Ở lại mỗi bài, tối thiểu (giây)</label><input id="sRmin" type="number" min="10" max="120"></div>
+        <div><label class="f" for="sRmax">Tối đa (giây)</label><input id="sRmax" type="number" min="12" max="180"></div>
+      </div>
+      <div style="margin-top:10px"><label class="f" for="sConc">Số profile chạy cùng lúc (mặc định)</label><input id="sConc" type="number" min="1" max="10"></div>
+      <p class="hint">Không nên chạy nhiều profile cùng lúc trên cùng một IP.</p>
+    </div>
+    <div class="card">
+      <h2>Google News và Sheet</h2>
+      <label class="f" for="sPay">Nguồn có paywall cần bỏ qua (mỗi dòng một nguồn)</label>
+      <textarea id="sPay" rows="6"></textarea>
+      <div style="margin-top:10px"><label class="f" for="sMode">Cách ghi Sheet</label>
+        <select id="sMode"><option value="browser">Trong trình duyệt của profile (file nằm ở Drive của profile)</option><option value="api">Google Sheets API (service account)</option></select></div>
+    </div>
+    <div class="card">
+      <h2>Gmail: pool địa chỉ</h2>
+      <label class="f" for="sPool">Pool email (mỗi dòng một địa chỉ). Gửi, đọc, trả lời, đánh sao chỉ diễn ra giữa các địa chỉ này</label>
+      <textarea id="sPool" rows="8" placeholder="ten1@gmail.com&#10;ten2@gmail.com"></textarea>
+      <p id="poolHint" class="hint"></p>
+      <div class="row">
+        <div><label class="f" for="sCMode">Nội dung thư</label>
+          <select id="sCMode"><option value="auto">AI nếu có key, không thì dùng mẫu</option><option value="template">Chỉ dùng mẫu</option><option value="ai">Chỉ AI viết</option></select></div>
+        <div><label class="f" for="sLang">Ngôn ngữ AI viết thư</label><input id="sLang" type="text"></div>
+      </div>
+    </div>
+    <div class="card">
+      <h2>Gmail: mẫu nội dung</h2>
+      <label class="f" for="sSubj">Tiêu đề (mỗi dòng một tiêu đề)</label>
+      <textarea id="sSubj" rows="4"></textarea>
+      <label class="f" for="sBody" style="margin-top:10px">Nội dung thư (các mẫu cách nhau bằng một dòng chỉ có ---)</label>
+      <textarea id="sBody" rows="8"></textarea>
+      <label class="f" for="sRep" style="margin-top:10px">Thư trả lời (mỗi dòng một mẫu)</label>
+      <textarea id="sRep" rows="4"></textarea>
+    </div>
+    <div class="card">
+      <h2>Webshare: tự thay proxy chết</h2>
+      <label style="display:flex;gap:8px;align-items:center;cursor:pointer"><input id="sWsOn" type="checkbox"> Tự thay proxy khi proxy của profile chết</label>
+      <div style="margin-top:10px"><label class="f" for="sWsKey">API key Webshare</label><input id="sWsKey" type="password" autocomplete="off"></div>
+      <div class="row" style="margin-top:10px">
+        <div style="flex:2"><label class="f" for="sWsMode">Loại gói</label><select id="sWsMode"><option value="backbone">Residential (p.webshare.io)</option><option value="direct">Datacenter / ISP (IP trực tiếp)</option></select></div>
+        <div><label class="f" for="sWsCountry">Quốc gia</label><input id="sWsCountry" type="text" maxlength="2"></div>
+        <div><label class="f" for="sWsPlan">Plan ID</label><input id="sWsPlan" type="text" placeholder="mặc định"></div>
+      </div>
+      <p class="hint">Chỉ thay khi proxy cũ thử 3 lần đều chết. Proxy mới phải sống, không trùng tài khoản và không trùng IP với mọi profile khác. Proxy cũ dạng user-VN-123 thì giữ đúng nước đó. Không đổi khi Chạy thử. Lịch sử: config/proxy_history.csv.</p>
+      <button id="testWs" class="btn">Kiểm tra Webshare</button>
+    </div>
+    <div class="card">
+      <h2>Tiết kiệm data</h2>
+      <label style="display:flex;gap:8px;align-items:center;cursor:pointer"><input id="sDsCache" type="checkbox"> Giữ cache Chrome của từng profile</label>
+      <label style="display:flex;gap:8px;align-items:center;cursor:pointer;margin-top:8px"><input id="sDsBlock" type="checkbox"> Chặn ảnh, font, video, quảng cáo khi đọc báo</label>
+      <p class="hint">Cache nằm trong thư mục cache, tối đa 150 MB mỗi profile; xóa thư mục này khi tool tắt thì chỉ mất cache. Không chặn gì trên Gmail và Google Sheet.</p>
+    </div>
+    <div class="card">
+      <h2>Telegram</h2>
+      <label style="display:flex;gap:8px;align-items:center;cursor:pointer"><input id="sTgOn" type="checkbox"> Bật điều khiển và thông báo qua Telegram</label>
+      <div style="margin-top:10px"><label class="f" for="sTgTok">Bot token (lấy từ @BotFather)</label>
+        <input id="sTgTok" type="password" autocomplete="off"></div>
+      <div style="margin-top:10px"><label class="f" for="sTgChat">Chat ID được phép (mỗi dòng một ID)</label>
+        <textarea id="sTgChat" rows="2"></textarea></div>
+      <p class="hint">Chưa biết chat ID: nhập token, bật, Lưu, rồi nhắn /start cho bot. Bot sẽ trả lại chat ID của bạn. Chỉ các ID ở đây mới ra lệnh được.</p>
+      <label style="display:flex;gap:8px;align-items:center;cursor:pointer;margin-bottom:10px"><input id="sTgCmd" type="checkbox"> Nhận lệnh điều khiển (tắt nếu bot dùng chung với tool khác, ví dụ Creater Vid)</label>
+      <label style="display:flex;gap:8px;align-items:center;cursor:pointer;margin-bottom:10px"><input id="sTgEach" type="checkbox"> Báo kết quả từng profile (tắt thì chỉ báo lỗi và tổng kết)</label>
+      <button id="testTg" class="btn">Kiểm tra Telegram</button>
+      <p class="hint">Lệnh: /status, /tasks, /run, /run &lt;tác vụ&gt; &lt;profile A, B&gt;, /dryrun, /stop. Tool phải đang mở thì mới nhận lệnh.</p>
+    </div>
+  </div>
+  <div class="savebar"><button id="saveSet" class="btn primary">Lưu cài đặt</button><span id="dirtyMsg" role="status"></span></div>
+</section>
+</main>
+<div id="toast" class="toast" role="status"></div>
+
+<script>
+const $ = id => document.getElementById(id);
+const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); kids.forEach(k => e.append(k)); return e; };
+const api = async (url, body) => {
+  const r = await fetch(url, body === undefined ? {} : {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
+  const d = await r.json().catch(() => ({ok: false, error: 'Phản hồi không hợp lệ'}));
+  if (!d.ok) throw new Error(d.error || 'Lỗi không rõ');
+  return d;
+};
+let toastTimer;
+const toast = msg => { const t = $('toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('show'), 3800); };
+
+const S = {profiles: [], selected: new Set(), tasks: [], settings: null, logSeq: 0, running: false, assigning: false, savedNames: null, dirty: false};
+
+/* ---------- tab ---------- */
+document.querySelectorAll('nav button').forEach(b => b.onclick = async () => {
+  if (S.dirty && b.dataset.tab !== 'settings') {   // rời tab Cài đặt thì tự lưu
+    try { await saveSettings(); toast('Đã tự lưu cài đặt'); }
+    catch (e) { return toast('Chưa lưu được cài đặt: ' + e.message); }
+  }
+  document.querySelectorAll('nav button').forEach(x => x.classList.toggle('on', x === b));
+  ['run', 'results', 'settings'].forEach(t => $('tab-' + t).hidden = t !== b.dataset.tab);
+  if (b.dataset.tab === 'results') loadResults();
+});
+
+/* ---------- profile ---------- */
+const visible = () => {
+  const q = $('q').value.trim().toLowerCase(), g = $('grp').value;
+  return S.profiles.filter(p => (!g || p.group === g) && (!q || (p.name + ' ' + p.note).toLowerCase().includes(q)));
+};
+function renderProfiles() {
+  const list = $('plist'), vis = visible();
+  list.replaceChildren();
+  if (!vis.length) list.append(el('div', {className: 'empty', textContent: S.profiles.length ? 'Không có profile nào khớp bộ lọc' : 'Chưa có profile'}));
+  for (const p of vis) {
+    const cb = el('input', {type: 'checkbox', checked: S.selected.has(p.id)});
+    cb.onchange = () => { cb.checked ? S.selected.add(p.id) : S.selected.delete(p.id); syncSel(); };
+    const meta = el('div', {className: 'meta'}, el('div', {className: 'nm', textContent: p.name}));
+    if (p.note) meta.append(el('div', {className: 'nt', textContent: p.note, title: p.note}));
+    const row = el('label', {className: 'pitem'}, cb, meta);
+    if (!p.has_proxy) row.append(el('span', {className: 'tag noproxy', textContent: 'chưa proxy'}));
+    if (p.group) row.append(el('span', {className: 'tag', textContent: p.group}));
+    list.append(row);
+  }
+  syncSel();
+}
+function syncSel() {
+  const vis = visible();
+  $('selCount').textContent = 'Đã chọn ' + S.selected.size;
+  $('all').checked = vis.length > 0 && vis.every(p => S.selected.has(p.id));
+  updateGo();
+}
+$('all').onchange = e => { visible().forEach(p => e.target.checked ? S.selected.add(p.id) : S.selected.delete(p.id)); renderProfiles(); };
+$('q').oninput = renderProfiles; $('grp').onchange = renderProfiles;
+$('reload').onclick = loadProfiles;
+
+async function loadProfiles() {
+  const pill = $('pillGpm');
+  try {
+    const d = await api('/api/profiles');
+    S.profiles = d.profiles;
+    const ids = new Set(d.profiles.map(p => p.id));
+    [...S.selected].forEach(id => ids.has(id) || S.selected.delete(id));
+    if (S.savedNames) { d.profiles.forEach(p => S.savedNames.has(p.name.toLowerCase()) && S.selected.add(p.id)); S.savedNames = null; }
+    const groups = [...new Set(d.profiles.map(p => p.group).filter(Boolean))].sort();
+    const cur = $('grp').value;
+    $('grp').replaceChildren(el('option', {value: '', textContent: 'Tất cả nhóm'}), ...groups.map(g => el('option', {value: g, textContent: g})));
+    $('grp').value = groups.includes(cur) ? cur : '';
+    pill.className = 'pill ok'; pill.textContent = `${d.version.replace('GPMLoginGlobal', 'GPM Login')} · ${d.profiles.length} profile`;
+  } catch (e) {
+    S.profiles = [];
+    pill.className = 'pill err'; pill.textContent = 'GPM Login: mất kết nối'; pill.title = e.message;
+    $('plist').replaceChildren(el('div', {className: 'empty', textContent: e.message}));
+    return;
+  }
+  renderProfiles();
+}
+
+/* ---------- tác vụ ---------- */
+const curTask = () => S.tasks.find(t => t.name === $('task').value);
+function renderTaskDesc() {
+  const t = curTask(); if (!t) return;
+  const pool = S.settings.gmail.pool.length;
+  $('taskDesc').textContent = t.description + (t.name.startsWith('gmail') ? ` Pool hiện có ${pool} địa chỉ${pool ? '' : ' (nhập ở tab Cài đặt trước khi chạy)'}.` : '');
+}
+function renderTask(saved = {}) {
+  const t = curTask(); if (!t) return;
+  renderTaskDesc();
+  $('params').replaceChildren(...t.params.map(p => {
+    const inp = el('input', {id: 'p_' + p.key, type: p.type === 'int' ? 'number' : 'text', value: saved[p.key] ?? p.default});
+    if (p.min != null) inp.min = p.min; if (p.max != null) inp.max = p.max;
+    inp.oninput = updateGo;
+    const box = el('div', {}, el('label', {className: 'f', htmlFor: inp.id, textContent: p.label}), inp);
+    if (p.type !== 'int') box.style.flex = '3';
+    return box;
+  }));
+  $('dry').checked = t.default_dry_run;
+  $('dryHint').textContent = t.side_effect
+    ? `Làm đủ các bước chuẩn bị nhưng không ${t.side_effect}.`
+    : 'Làm đủ các bước đọc, không ghi hay gửi gì.';
+  updateGo();
+}
+const params = () => Object.fromEntries(curTask().params.map(p => [p.key, $('p_' + p.key).value]));
+const chosen = () => S.profiles.filter(p => S.selected.has(p.id)).map(p => ({id: p.id, name: p.name}));
+function updateGo() {
+  const n = S.selected.size;
+  $('go').textContent = n ? `Chạy ${n} profile` : 'Chạy';
+  $('go').disabled = !n || S.running || S.assigning;
+  if (!S.assigning) { $('attach').textContent = n ? `Gắn proxy cho ${n} profile` : 'Gắn proxy'; $('attach').disabled = !n || S.running; }
+  const nb = +($('p_so_bai')?.value || 0), conc = Math.max(1, +$('conc').value || 1);
+  $('eta').textContent = n && nb ? `Ước tính khoảng ${Math.max(1, Math.round(Math.ceil(n / conc) * (nb * 28 + 90) / 60))} phút` : '';
+}
+$('task').onchange = () => renderTask(); $('conc').oninput = updateGo;
+
+$('go').onclick = async () => {
+  const t = curTask(), dry = $('dry').checked;
+  if (!dry && t.default_dry_run && !confirm(`Tác vụ này sẽ ${t.side_effect} thật. Bạn chắc chắn muốn chạy thật?`)) return;
+  try {
+    await api('/api/run', {task: t.name, params: params(), profiles: chosen(), dry_run: dry, concurrency: +$('conc').value});
+    S.running = true; updateGo(); poll();
+  } catch (e) { toast(e.message); }
+};
+$('stop').onclick = async () => { await api('/api/stop', {}); toast('Đang dừng: mỗi profile dừng ở bước gần nhất rồi được stop'); };
+$('saveJobs').onclick = async () => {
+  if (!S.selected.size) return toast('Chưa chọn profile nào');
+  try { const d = await api('/api/jobs', {task: curTask().name, params: params(), profiles: chosen()}); toast('Đã lưu ' + d.path); }
+  catch (e) { toast(e.message); }
+};
+
+/* ---------- gắn proxy Webshare ---------- */
+$('attach').onclick = async () => {
+  try {
+    if (S.assigning) { await api('/api/assign-proxy/stop', {}); return toast('Đang dừng: profile đang làm dở sẽ không bị đổi'); }
+    const sel = S.profiles.filter(p => S.selected.has(p.id)), has = sel.filter(p => p.has_proxy).length;
+    if (!sel.length) return toast('Chưa chọn profile nào');
+    if (!S.settings.webshare.has_key) return toast('Chưa nhập API key Webshare ở tab Cài đặt');
+    if (!confirm(`Gắn proxy Webshare cho ${sel.length} profile đã chọn (${sel.length - has} chưa có proxy, ${has} đang có proxy)?`)) return;
+    const replace = has > 0 && confirm(`${has} profile đang có proxy.\n\nOK: thay bằng proxy mới.\nCancel: giữ nguyên proxy của các profile này.`);
+    if (has === sel.length && !replace) return toast('Các profile đã chọn đều đang có proxy nên không gắn gì');
+    await api('/api/assign-proxy', {profiles: sel.map(p => ({id: p.id, name: p.name})), replace});
+    S.assigning = true; poll();
+  } catch (e) { toast(e.message); }
+};
+function renderAssign(a) {
+  const was = S.assigning, items = a ? a.items : [];
+  S.assigning = !!(a && a.running);
+  const c = s => items.filter(i => i.status === s).length;
+  const sum = `Gắn proxy: ${c('done')} đã gắn, ${c('error')} lỗi, ${c('skipped')} giữ nguyên` + (c('cancelled') ? `, ${c('cancelled')} chưa gắn` : '');
+  if (S.assigning) {
+    const cur = items.find(i => i.status === 'running');
+    $('attach').disabled = false;
+    $('attach').textContent = `Dừng gắn proxy (${items.length - c('queued') - c('running')}/${items.length})`;
+    $('attachMsg').textContent = cur ? 'Đang tìm proxy cho ' + cur.name : '';
+  } else if (items.length) {
+    const bad = items.filter(i => i.status === 'error');
+    $('attachMsg').textContent = sum + (bad.length ? '. Lỗi: ' + bad.map(i => `${i.name} (${i.detail})`).join('; ') : '');
+  }
+  if (was && !S.assigning) { toast(sum); loadProfiles(); }
+  if (was !== S.assigning) updateGo();
+}
+
+/* ---------- tiến độ + nhật ký ---------- */
+const STATUS = {queued: 'Đang chờ', running: 'Đang chạy', done: 'Xong', error: 'Lỗi', cancelled: 'Đã dừng'};
+const dur = s => s == null ? '' : s < 60 ? Math.round(s) + ' giây' : Math.floor(s / 60) + ' phút ' + Math.round(s % 60) + ' giây';
+function renderRun(run) {
+  const tb = $('jobs');
+  S.running = !!(run && run.running);
+  $('stop').hidden = !S.running; $('go').hidden = S.running; updateGo();
+  if (!run) return;
+  tb.replaceChildren(...run.jobs.map(j => {
+    const stepCell = el('td', {}, j.status === 'error' ? j.error : j.step);
+    if (j.total && j.status === 'running') stepCell.append(el('div', {className: 'bar'}, el('i', {style: `width:${Math.round(100 * j.done / j.total)}%`})));
+    const res = el('td'), r = j.result;
+    if (r) {
+      if (r.sheet_url) res.append(el('a', {href: r.sheet_url, target: '_blank', rel: 'noopener', textContent: 'Mở Sheet'}), ' · ');
+      res.append(r.summary || '');
+      if (j.proxy_changed) res.append(el('div', {className: 'hint', textContent: 'Đã đổi proxy sang ' + j.proxy_changed}));
+      if (r.unsummarized) res.append(el('div', {className: 'hint', textContent: `${r.unsummarized} bài chưa tóm tắt bằng AI`}));
+      if (r.sheet_verified === false) res.append(el('div', {className: 'hint', textContent: 'Sheet chưa qua bước kiểm tra, nên mở xem lại'}));
+    }
+    const t = j.started_at ? (j.finished_at || Date.now() / 1000) - j.started_at : null;
+    return el('tr', {}, el('td', {}, el('b', {textContent: j.profile_name})),
+      el('td', {}, el('span', {className: 'chip ' + j.status, textContent: STATUS[j.status] + (run.dry_run && j.status !== 'queued' ? ' (thử)' : '')})),
+      stepCell, el('td', {textContent: dur(t)}), res);
+  }));
+}
+let pollTimer;
+async function poll() {
+  clearTimeout(pollTimer);
+  try {
+    const d = await api('/api/state?since=' + S.logSeq);
+    renderRun(d.run); renderAssign(d.assign);
+    if (d.logs.length) {
+      const box = $('log'), stick = box.scrollHeight - box.scrollTop - box.clientHeight < 40;
+      d.logs.forEach(l => { box.append(el('div', {className: l.level, textContent: l.text})); S.logSeq = l.seq; });
+      while (box.childElementCount > 1500) box.firstChild.remove();
+      if (stick) box.scrollTop = box.scrollHeight;
+    }
+  } catch (e) { /* máy chủ tạm không phản hồi: thử lại ở lượt sau */ }
+  pollTimer = setTimeout(poll, S.running || S.assigning ? 1000 : 3000);
+}
+
+/* ---------- kết quả ---------- */
+async function loadResults() {
+  const d = await api('/api/results'), tb = $('resList');
+  tb.replaceChildren();
+  if (!d.results.length) tb.append(el('tr', {}, el('td', {colSpan: 6, className: 'empty', textContent: 'Chưa có kết quả nào'})));
+  for (const r of d.results) {
+    const sheet = el('td');
+    if (r.sheet_url) sheet.append(el('a', {href: r.sheet_url, target: '_blank', rel: 'noopener', textContent: 'Mở Sheet'}));
+    else sheet.append(el('span', {className: 'hint', textContent: r.dry_run ? 'chạy thử' : 'không có'}));
+    const view = el('button', {className: 'btn', textContent: 'Xem', style: 'padding:3px 10px'});
+    view.onclick = () => showResult(r);
+    tb.append(el('tr', {}, el('td', {textContent: (r.finished_at || r.date).replace('T', ' ')}), el('td', {}, el('b', {textContent: r.profile})),
+      el('td', {textContent: r.keyword}), el('td', {textContent: r.rows}), sheet, el('td', {}, view)));
+  }
+}
+async function showResult(r) {
+  const {data} = await api(`/api/results/${r.date}/${r.file}`);
+  $('resTitle').textContent = `${data.profile} · ${data.keyword} · ${(data.finished_at || '').replace('T', ' ')}`;
+  $('resRows').replaceChildren(...data.rows.map((x, i) => el('tr', {}, el('td', {textContent: i + 1}), el('td', {textContent: x.date}),
+    el('td', {textContent: x.source}), el('td', {textContent: x.title}), el('td', {textContent: x.summary}),
+    el('td', {}, el('a', {href: x.url, target: '_blank', rel: 'noopener', textContent: new URL(x.url).hostname})), el('td', {textContent: x.note}))));
+  const s = data.synthesis || {};
+  $('resSynth').replaceChildren(...[['Diễn biến', s.dien_bien], ['Tác động', s.tac_dong], ['Cần theo dõi', s.theo_doi]]
+    .map(([k, v]) => el('tr', {}, el('td', {style: 'white-space:nowrap;font-weight:600', textContent: k}), el('td', {textContent: v || ''}))));
+  $('resDetail').hidden = false; $('resDetail').scrollIntoView({behavior: 'smooth'});
+}
+$('openOut').onclick = () => api('/api/open-folder', {}).catch(e => toast(e.message));
+
+/* ---------- cài đặt ---------- */
+function fillSettings(s) {
+  S.settings = s;
+  $('sGpm').value = s.gpm.api_url; $('sKeep').checked = s.gpm.keep_open_if_already_running;
+  $('sProv').value = s.ai.provider; syncProv();
+  $('sRmin').value = s.human.read_seconds[0]; $('sRmax').value = s.human.read_seconds[1];
+  $('sConc').value = s.run.concurrency; $('conc').value ||= s.run.concurrency;
+  $('sPay').value = s.news_digest.paywall_sources.join('\n'); $('sMode').value = s.sheets.mode;
+  const g = s.gmail, tg = s.telegram;
+  $('sPool').value = g.pool.join('\n'); setDirty(false);
+  $('sCMode').value = g.content_mode; $('sLang').value = g.language;
+  $('sSubj').value = g.subjects.join('\n'); $('sBody').value = g.bodies.join('\n---\n'); $('sRep').value = g.replies.join('\n');
+  $('sDsCache').checked = s.data_saver.persist_cache; $('sDsBlock').checked = s.data_saver.block_news_media;
+  const ws = s.webshare;
+  $('sWsOn').checked = ws.enabled; $('sWsMode').value = ws.mode; $('sWsCountry').value = ws.country; $('sWsPlan').value = ws.plan_id;
+  $('sWsKey').value = ''; $('sWsKey').placeholder = ws.has_key ? 'Đã lưu. Để trống để giữ nguyên' : 'Dán API key vào đây';
+  $('sTgOn').checked = tg.enabled; $('sTgCmd').checked = tg.receive_commands;$('sTgEach').checked = tg.notify_each_profile; $('sTgChat').value = tg.chat_ids.join('\n');
+  $('sTgTok').value = ''; $('sTgTok').placeholder = tg.has_token ? 'Đã lưu. Để trống để giữ nguyên' : 'Dán bot token vào đây';
+  if (S.tasks.length) renderTaskDesc();
+  const pill = $('pillAi'), p = s.ai.provider;
+  if (p === 'none') { pill.className = 'pill'; pill.textContent = 'AI: tắt'; }
+  else if (p === 'claude_cli') {
+    pill.className = s.ai[p].found ? 'pill ok' : 'pill warn';
+    pill.textContent = s.ai[p].found ? 'AI: Claude (tài khoản)' + (s.ai[p].model ? ' · ' + s.ai[p].model : '') : 'AI: chưa thấy Claude CLI';
+  }
+  else if (s.ai[p].has_key) { pill.className = 'pill ok'; pill.textContent = 'AI: ' + s.ai[p].model; }
+  else { pill.className = 'pill warn'; pill.textContent = 'AI: chưa có API key'; }
+}
+function syncProv() {
+  const p = $('sProv').value, off = p === 'none', cli = p === 'claude_cli', a = S.settings.ai[p] || {};
+  $('sModel').disabled = off; $('sKey').disabled = off || cli;
+  $('sModel').value = off ? '' : a.model; $('sKey').value = '';
+  $('sModel').placeholder = cli ? 'Để trống = model mặc định; hoặc haiku / sonnet / opus' : '';
+  $('sKey').placeholder = off ? '' : cli ? 'Không cần key: dùng tài khoản Claude đang đăng nhập'
+    : a.has_key ? 'Đã lưu. Để trống để giữ nguyên' : 'Dán API key vào đây';
+  $('aiHint').textContent = cli
+    ? (a.found ? 'Đã tìm thấy Claude Code CLI trên máy này. Mỗi lần tóm tắt tính vào hạn mức gói Claude của bạn; nhập "haiku" ở ô Model để tốn ít hạn mức hơn.'
+               : 'Chưa tìm thấy Claude Code CLI. Cài app Claude Desktop (có dùng tab Code ít nhất một lần) hoặc Claude Code, đăng nhập, rồi mở lại tool.')
+    : 'Key chỉ lưu trong config/settings.yaml trên máy này. Không có key thì cột tóm tắt là 600 ký tự đầu bài, ghi chú "chưa tóm tắt".';
+}
+$('sProv').onchange = syncProv;
+const lines = id => $(id).value.split('\n').map(x => x.trim()).filter(Boolean);
+// Nhận mọi kiểu dán: mỗi dòng một địa chỉ, ngăn bằng dấu phẩy/chấm phẩy/khoảng trắng, hoặc email|mật khẩu (chỉ lấy email)
+function parsePool() {
+  const text = $('sPool').value, ok = [...new Set((text.match(/[\w.+-]+@[\w-]+(\.[\w-]+)+/g) || []).map(x => x.toLowerCase()))];
+  return {ok, bad: text.split('\n').filter(l => l.trim() && !/[\w.+-]+@[\w-]+(\.[\w-]+)+/.test(l)).length};
+}
+function poolHint() {
+  const {ok, bad} = parsePool();
+  $('poolHint').textContent = `Nhận được ${ok.length} địa chỉ` + (bad ? `, ${bad} dòng không có địa chỉ hợp lệ` : '') + (S.dirty ? '. CHƯA LƯU' : '. Đã lưu') + '.';
+}
+function setDirty(v) {
+  S.dirty = v; $('dirtyMsg').textContent = v ? 'Có thay đổi chưa lưu' : ''; poolHint();
+}
+$('tab-settings').addEventListener('input', () => setDirty(true));
+async function saveSettings() {
+  const p = $('sProv').value, lo = Math.max(10, +$('sRmin').value || 10), hi = Math.max(lo + 2, +$('sRmax').value || 20);
+  const patch = {
+    gpm: {api_url: $('sGpm').value.trim(), keep_open_if_already_running: $('sKeep').checked},
+    run: {concurrency: Math.min(10, Math.max(1, +$('sConc').value || 2))},
+    human: {read_seconds: [lo, hi]},
+    ai: {provider: p},
+    news_digest: {paywall_sources: $('sPay').value.split('\n').map(x => x.trim()).filter(Boolean)},
+    sheets: {mode: $('sMode').value},
+    gmail: {
+      pool: parsePool().ok,
+      content_mode: $('sCMode').value, language: $('sLang').value.trim() || 'English',
+      subjects: lines('sSubj'), replies: lines('sRep'),
+      bodies: $('sBody').value.split(/\n\s*---\s*\n/).map(x => x.trim()).filter(Boolean),
+    },
+    data_saver: {persist_cache: $('sDsCache').checked, block_news_media: $('sDsBlock').checked},
+    webshare: {enabled: $('sWsOn').checked, api_key: $('sWsKey').value.trim(), mode: $('sWsMode').value, country: $('sWsCountry').value.trim().toUpperCase(), plan_id: $('sWsPlan').value.trim()},
+    telegram: {enabled: $('sTgOn').checked, receive_commands: $('sTgCmd').checked,bot_token: $('sTgTok').value.trim(), chat_ids: lines('sTgChat'), notify_each_profile: $('sTgEach').checked},
+  };
+  if (p === 'claude_cli') patch.ai[p] = {model: $('sModel').value.trim()};
+  else if (p !== 'none') patch.ai[p] = {model: $('sModel').value.trim(), api_key: $('sKey').value.trim()};
+  const d = await api('/api/settings', patch);
+  fillSettings(d.settings);
+}
+$('saveSet').onclick = async () => { try { await saveSettings(); toast('Đã lưu cài đặt'); loadProfiles(); } catch (e) { toast(e.message); } };
+$('testAi').onclick = async () => {
+  const b = $('testAi'); b.disabled = true; b.textContent = 'Đang kiểm tra';
+  try { await saveSettings(); const d = await api('/api/test-ai', {}); toast('AI hoạt động: ' + (d.model || 'Claude theo tài khoản đang đăng nhập')); }
+  catch (e) { toast('AI chưa dùng được: ' + e.message); }
+  b.disabled = false; b.textContent = 'Kiểm tra AI';
+};
+
+$('testWs').onclick = async () => {
+  const b = $('testWs'); b.disabled = true; b.textContent = 'Đang kiểm tra';
+  try { await saveSettings(); toast((await api('/api/test-webshare', {})).message); } catch (e) { toast('Webshare: ' + e.message); }
+  b.disabled = false; b.textContent = 'Kiểm tra Webshare';
+};
+$('testTg').onclick = async () => {
+  const b = $('testTg'); b.disabled = true;
+  try { await saveSettings(); const d = await api('/api/test-telegram', {}); toast('Đã gửi tin thử qua bot @' + d.bot); }
+  catch (e) { toast('Telegram: ' + e.message); }
+  b.disabled = false;
+};
+
+/* ---------- khởi động ---------- */
+(async () => {
+  const d = await api('/api/boot');
+  S.tasks = d.tasks;
+  $('task').replaceChildren(...d.tasks.map(t => el('option', {value: t.name, textContent: t.label})));
+  fillSettings(d.settings);
+  const saved = d.saved_jobs.filter(j => j.enabled);
+  if (saved.length) {
+    S.savedNames = new Set(saved.map(j => j.profile.toLowerCase()));
+    if (d.tasks.some(t => t.name === saved[0].task)) $('task').value = saved[0].task;
+  }
+  renderTask(saved[0]?.params || {});
+  await loadProfiles();
+  poll();
+})();
+</script>
+</body>
+</html>

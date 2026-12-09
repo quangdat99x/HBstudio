@@ -14,7 +14,7 @@ from flask import Flask, abort, jsonify, redirect, render_template, request, sen
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from studio import channel_watch, config, db, devchat, export as export_mod, flow, guests, ingest, link_queue, maintenance, notify, paths, podcasts, search, tagging, yt_trends, yt_views  # noqa: E402
+from studio import channel_watch, config, db, devchat, export as export_mod, flow, guest_photos, guests, highlight_usage, ingest, kw_volume, link_queue, maintenance, notify, paths, podcasts, search, tagging, yt_trends, yt_views  # noqa: E402
 from studio.analysis import import_markdown, sections_for_display  # noqa: E402
 from studio.textfmt import md_to_html  # noqa: E402
 from studio.util import now_iso, parse_episode_name  # noqa: E402
@@ -63,6 +63,17 @@ with db.tx() as _c:     # a topic scan cut short by a restart cannot resume (its
 from studio.pipeline import compile_titles, compile_video, doc_extend, hook_join  # noqa: E402
 compile_video.recover_after_restart()
 doc_extend.recover_after_restart()
+
+
+def _usage_backfill() -> None:
+    """Sổ đếm highlight: thêm các video tổng hợp đã dựng mà sổ chưa có (lần đầu: mọi video cũ). Idempotent."""
+    try:
+        highlight_usage.backfill()
+    except Exception:  # noqa: BLE001
+        logging.getLogger("studio.usage").exception("usage backfill failed")
+
+
+threading.Thread(target=_usage_backfill, name="usage-backfill", daemon=True).start()
 
 _orchestrator = None
 _orch_lock = threading.Lock()
@@ -205,7 +216,8 @@ def episode_page(episode_id):
         s["has_clip"] = bool(s["clip_path"] and Path(s["clip_path"]).exists())
         s["has_zoom"] = bool(s["clip_zoomed_path"] and Path(s["clip_zoomed_path"]).exists())
     yt_vid, yt_src = yt_views.find_video_id(ep)
-    return render_template("episode.html", page="episodes", ep=ep, segments=highlights, profile=profile, jobs=jobs,
+    kw = kw_volume.attach(highlights)
+    return render_template("episode.html", page="episodes", ep=ep, segments=highlights, profile=profile, jobs=jobs, kw=kw,
                            yt=yt_views.latest(ep["id"]), yt_vid=yt_vid, yt_src=yt_src,
                            hook_transitions=hook_join.TRANSITIONS,
                            hook_transition=db.get_setting("hook_join_transition") or "fade",
@@ -244,11 +256,13 @@ def search_page():
         "keyword_reach": args.get("reach") or None, "status": args.get("status") or None,
         "theme": args.get("theme") or None, "topic": args.get("topic") or None, "group": args.get("group") or None,
         "unused": args.get("unused") == "1", "limit": int(args.get("limit") or 50),
+        "sort": args.get("sort") if args.get("sort") in ("score", "search") else "",
     }
     results = search.search(q, **filters) if (q or any(v for k, v in filters.items() if k != "limit")) else []
+    kw = kw_volume.attach(results)
     themes = db.rows("SELECT slug, name_vi FROM themes ORDER BY slug")
     episodes = db.rows("SELECT id, guest FROM episodes ORDER BY podcast_id, number DESC")
-    return render_template("search.html", page="search", q=q, f=args, results=results, themes=themes, episodes=episodes,
+    return render_template("search.html", page="search", q=q, f=args, results=results, themes=themes, episodes=episodes, kw=kw,
                            guest_groups=guests.groups())
 
 
@@ -291,6 +305,7 @@ def compile_page():
         sources = [dict(p, own=p["id"] == own, checked=p["id"] in default) for p in podcasts.overview()
                    if p["id"] == own or p["episodes"]]
     return render_template("compile.html", page="compile", jobs=compile_video.list_jobs(), seed=seed, sources=sources,
+                           stages=compile_video.STAGES, share=round(compile_video.max_show_share() * 100) or "100",
                            q=request.args.get("q", ""),
                            results=search.search(request.args["q"], kind="highlight", limit=30) if request.args.get("q") else [])
 
@@ -302,11 +317,14 @@ def compile_job_page(job_id):
                   (job["seed_segment_id"],))
     its = compile_video.items(job_id)
     compile_video.zoom_state(job, its)
+    highlight_usage.annotate(its, job)
+    cands = highlight_usage.annotate(compile_video.candidates(job_id, unused_only=True), job)
     return render_template("compile_job.html", page="compile", job=job, seed=seed, items=its,
                            kw_tiers=compile_video.keyword_tiers(job), tier_names=compile_video.TIERS,
+                           stages=compile_video.STAGES,
                            core_kw=compile_video.core_keyword(job, seed),
                            seed_show=podcasts.for_episode(seed["episode_id"])["name"] if seed else "",
-                           cands=compile_video.candidates(job_id, unused_only=True), totals=compile_video.totals(job),
+                           cands=cands, totals=compile_video.totals(job),
                            busy=compile_video.busy(job_id), chapters=compile_video.chapters_text(job),
                            ctitle=compile_titles.load(job), ctitle_block=compile_titles.ready(job),
                            ctitle_model=db.get_setting("claude_model_compile_title"))
@@ -346,6 +364,8 @@ def api_compile_action(job_id, action):
                                    data.get("core_keyword"))
     elif action == "build":
         res = compile_video.build(job_id)
+    elif action == "resume":
+        res = compile_video.resume(job_id)
     elif action == "chapters":
         res = compile_video.refresh_chapters(job_id)
     elif action == "title":
@@ -364,9 +384,29 @@ def api_compile_action(job_id, action):
         res = {"ok": True}
     elif action == "add":
         res = compile_video.add_candidate(job_id, int(data.get("cand_id") or 0))
+    elif action == "replace":       # THAY THẾ: another passage in the place of one clip
+        res = compile_video.replace_item(job_id, int(data.get("id") or 0), cand_id=int(data.get("cand_id") or 0),
+                                         segment_id=int(data.get("segment_id") or 0))
     else:
         abort(404)
     return jsonify(res), (400 if res.get("error") else 200)
+
+
+@app.route("/api/compile/<int:job_id>/library")
+def api_compile_library(job_id):
+    """Highlights of the library for the THAY THẾ dialog, with how many built compilations already used each."""
+    job = _compile_job(job_id)
+    rows = compile_video.library_choices(job_id, request.args.get("q", ""))
+    return jsonify({"rows": highlight_usage.annotate(rows, job)})
+
+
+@app.route("/api/highlight-usage")
+def api_highlight_usage():
+    """Sổ đếm: tổng số video / clip đã ghi và chỗ để file."""
+    try:
+        return jsonify(highlight_usage.summary())
+    except RuntimeError as e:
+        return jsonify({"error": str(e)}), 500
 
 
 # ---------------------------------------------------------------- topic compilation from full episodes
@@ -455,11 +495,53 @@ def settings_page():
             elif key in request.form:
                 db.set_setting(key, request.form[key].strip())
         return redirect(url_for("settings_page", saved=1))
-    from studio import translate
+    from studio import eleven, translate
     from studio.pipeline import gemini_runner
     return render_template("settings.html", page="settings", podcasts=podcasts.overview(), watch=channel_watch.all_configs(),hook_transitions=hook_join.TRANSITIONS, sfx_files=hook_join.sfx_choices(), s=db.all_settings(), saved=request.args.get("saved"),
                            claude=_claude_status(), gt_configured=translate.configured(),
-                           gemini_configured=gemini_runner.configured(), media_locked=bool(config.media_root_locked()))
+                           gemini_configured=gemini_runner.configured(), el_configured=eleven.configured(), vidiq_configured=bool(kw_volume.api_key()),
+                           media_locked=bool(config.media_root_locked()))
+
+
+@app.route("/api/elevenlabs/check", methods=["POST"])
+def api_elevenlabs_check():
+    from studio import eleven
+    data = request.json or {}
+    return jsonify(eleven.check(data.get("key") or "", data.get("base_url")))
+
+
+@app.route("/api/elevenlabs/clear", methods=["POST"])
+def api_elevenlabs_clear():
+    from studio import eleven
+    db.set_setting(eleven.KEY, "")
+    return jsonify({"ok": True})
+
+
+@app.route("/api/vidiq/check", methods=["POST"])
+def api_vidiq_check():
+    return jsonify(kw_volume.check((request.json or {}).get("key") or ""))
+
+
+@app.route("/api/vidiq/clear", methods=["POST"])
+def api_vidiq_clear():
+    db.set_setting(kw_volume.KEY, "")
+    return jsonify({"ok": True})
+
+
+@app.route("/api/keywords/measure", methods=["GET", "POST"])
+def api_keywords_measure():
+    """Search volume of core keywords. POST {"episode_id" | "ids", "force", "dry"}: dry = only count and price them."""
+    if request.method == "GET":
+        return jsonify(kw_volume.status())
+    data = request.json or {}
+    todo = kw_volume.todo_for((data.get("episode_id") or "").strip().upper(),
+                              [int(i) for i in data.get("ids") or [] if str(i).isdigit()], bool(data.get("force")))
+    if data.get("dry"):
+        return jsonify(kw_volume.estimate(todo))
+    if not todo:
+        return jsonify({"error": "không có keyword nào cần đo"}), 400
+    res = kw_volume.start(todo)
+    return jsonify(res), (200 if res.get("running") else 400)
 
 
 def _claude_status() -> dict:
@@ -503,7 +585,7 @@ def api_search():
                         min_intensity=float(a["min_intensity"]) if a.get("min_intensity") else None,
                         min_gtf=float(a["min_gtf"]) if a.get("min_gtf") else None, keyword_reach=a.get("reach"),
                         status=a.get("status"), theme=a.get("theme"), topic=a.get("topic"), unused=a.get("unused") == "1",
-                        limit=int(a.get("limit") or 50))
+                        sort=a.get("sort") or "", limit=int(a.get("limit") or 50))
     return jsonify(res)
 
 
@@ -577,9 +659,28 @@ def api_guest_update(guest_id):
     try:
         guests.set_guest(guest_id, data.get("group") or None, data.get("also") or [],
                          (data.get("expertise") or "").strip() or None, source="manual")
+        if "photo" in data:
+            guest_photos.set_manual(guest_id, data.get("photo"))
     except ValueError as e:
         return jsonify({"error": str(e)}), 400
     return jsonify({"ok": True})
+
+
+@app.route("/api/guests/<int:guest_id>/card")
+def api_guest_card(guest_id):
+    """Hover card of a guest: photo, groups, expertise and the Guest Card of their newest profiled episode."""
+    c = guest_photos.card(guest_id)
+    return jsonify(c) if c else (jsonify({"error": "không có khách này"}), 404)
+
+
+@app.route("/api/guests/photos", methods=["POST"])
+def api_guest_photos():
+    """Find guest photos (Wikipedia, else the episode's YouTube thumbnail). {"all": true}: redo all but hand-set ones."""
+    try:
+        return jsonify(guest_photos.fetch(force=bool((request.json or {}).get("all"))))
+    except Exception as e:  # noqa: BLE001
+        log.exception("guest photo lookup failed")
+        return jsonify({"error": f"lấy ảnh lỗi: {e}"}), 500
 
 
 @app.route("/api/export", methods=["POST"])
@@ -889,6 +990,21 @@ def api_pipeline():
     return jsonify(orch.status() if orch else {"current": None, "queue": []})
 
 
+@app.route("/api/pipeline/prioritize", methods=["POST"])
+def api_pipeline_prioritize():
+    """{"episode_id", "kind": "pipe" | "cut" | "zoom"}: move that waiting item to the head of its lane."""
+    orch = orchestrator()
+    if not orch:
+        return jsonify({"error": "pipeline chưa sẵn sàng"}), 503
+    body = request.json or {}
+    eid = (body.get("episode_id") or "").strip().upper()
+    kind = body.get("kind") or "pipe"
+    if not eid or kind not in ("pipe", "cut", "zoom"):
+        return jsonify({"error": "thiếu episode_id hoặc kind không hợp lệ"}), 400
+    res = orch.prioritize(eid, kind)
+    return jsonify(res), (400 if res.get("error") else 200)
+
+
 @app.route("/pipeline")
 def pipeline_page():
     orchestrator()
@@ -1134,6 +1250,22 @@ def api_ask():
     if not q:
         return jsonify({"error": "câu hỏi trống"}), 400
     return jsonify(claude_runner.ask(q))
+
+
+@app.route("/api/claude/auth")
+def api_claude_auth():
+    """Login state of the Claude CLI (?force=1 skips the 60 s cache), for the logged-out banner."""
+    from studio.pipeline import claude_runner
+    st = claude_runner.auth_status(force=request.args.get("force") == "1")
+    return jsonify({**st, "token": claude_runner._has_token()})
+
+
+@app.route("/api/claude/login", methods=["POST"])
+def api_claude_login():
+    """Open a `claude auth login` window on this machine."""
+    from studio.pipeline import claude_runner
+    res = claude_runner.start_login()
+    return jsonify(res), (200 if res.get("ok") else 400)
 
 
 @app.route("/api/claude/probe", methods=["POST"])

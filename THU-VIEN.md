@@ -26,10 +26,13 @@ Liên quan: [DONG-BO.md](DONG-BO.md) (máy chính / máy phụ), [_sync.py](_syn
 | Video Cutter (5002) | như trên | flask, pywebview, faster-whisper, av<19 (torch: tùy chọn, chỉ để dò GPU) | có | Cũng là nơi chứa `whisper_worker.py` + `ffmpeg\` |
 | Podcast Zoom (5003) | `.venv` **Python 3.12** (bắt buộc) | flask, opencv-python, mediapipe, numpy<2, pywebview | có | Python 3.14 lỗi "connection" |
 | Studio / DataBase (5004) | `DataBase\.venv` 3.12 | flask, requests | có | Gọi Whisper và yt-dlp **bằng Python khác** (mục 3), không cài vào `.venv` này |
-| Creater Vid (5010) | `Creater Vid\.venv` 3.12 | flask, playwright (nối CDP vào GPM, không cần `playwright install`), telethon | có | Whisper lời dẫn (`voice-build.py`): cài đặt `whisper_python`. Tách nền / parallax / bản đồ (`cutout.py`, `parallax\`, `build_maps.py`): `bgremove\.venv`. Engine Remotion: `npm install` |
+| Creater Vid (5010) | `Creater Vid\.venv` 3.12 | flask, playwright (nối CDP vào GPM, không cần `playwright install`), telethon | có | Whisper lời dẫn (`voice-build.py`): cài đặt `whisper_python`. Tách nền / parallax / bản đồ (`cutout.py`, `parallax\`, `build_maps.py`): `bgremove\.venv`. Engine Remotion: `npm install`. Blender (tùy chọn, cách dựng Mô phỏng sự việc; `reconeconkit.py` chạy bằng Python của Blender, không cần pip): `config.blender_exe(cài đặt blender_exe)` tự tìm, thiếu thì chỉ cách dựng đó không chạy |
 | bgremove | `bgremove\.venv` 3.12 | torch==2.11.0+cu128, torchvision==0.26.0+cu128 (`--extra-index-url …/whl/cu128`, ghim chặt để pip không kéo bản CPU), transformers<5, timm, kornia, einops (BiRefNet `trust_remote_code`), pymatting, scipy, numpy, opencv-python-headless, pillow; model BiRefNet + Depth-Anything trong `bgremove\hf` | có | Không phải server, Creater gọi |
 | Video Watcher (5011) | Python của Tool Manager (hiện `C:\Python314`) | flask, pillow, yt-dlp[default], faster-whisper, av<19 (numpy: tùy chọn) | có | Dùng module `core` của Downloader; cài vào Python của Tool Manager |
 | Lồng Tiếng / voice-dub (5013) | Python của Tool Manager | flask, numpy, faster-whisper, av<19 (chạy `whisper_worker.py` của Cutter bằng chính Python này) | có | ElevenLabs qua urllib, dịch qua Claude CLI; ffmpeg của Cutter |
+| 4G Proxy / 4g-proxy (8686) | **Node.js** (`node` trên PATH hoặc `%ProgramFiles%\nodejs`), không dùng Python | chỉ module có sẵn của Node, không `npm install` | không cần | Cấu hình + token GPM ở `4g-proxy\data\` (không lên Git). Đóng Tool Manager proxy vẫn chạy, tắt bằng Stop |
+| Canh Bản Quyền / copyright-guard (5015) | Python của Tool Manager | flask, requests, websockets>=13 (pywebview: tùy chọn, chỉ khi chạy riêng `pythonw app.py`) | có | Cần GPM Login đang mở (API cục bộ cổng 9495). Điều khiển YouTube Studio trong profile GPM qua cổng DevTools bằng chuột giả lập (`copyright_guard/cdp.py`, `human.py`). **Không dùng Playwright**: nó ép Studio sang nền sáng và làm trang tải lại. Cài đặt + token Telegram ở `config.local.json`, trạng thái ở `data/` (đều không lên Git) |
+| GPM Bot / gpm-bot (8765) | Python của Tool Manager | playwright (nối CDP vào GPM, không cần `playwright install`), requests, PyYAML, flask, anthropic, openai, pywebview (gspread: tùy chọn, chỉ khi `sheets.mode: api`) | có | Tool Manager chạy `app.py --server --port 8765` (không qua `_tool_server.py`); nút Stop gọi `/api/stop` và chờ lượt chạy dừng để profile GPM được đóng. Cần GPM Login đang mở. Cài đặt ở `config/settings.yaml`, `config/service_account.json`; `cache/` (cache Chrome từng profile), `logs/`, `output/` ở lại máy (`gpm-bot/.gitignore`). Shortcut riêng `GPM Bot.lnk` do `Tao-shortcut.vbs` tạo trên từng máy |
 
 Khi máy phụ kéo về một `requirements.txt` có thay đổi, Tool Manager tự `pip install` vào `.venv` của tool đó (hoặc
 Python của Tool Manager nếu tool không có `.venv`). Từ 19/11/2026 mọi tool trong bảng đều có `requirements.txt`; tool mới
@@ -88,7 +91,7 @@ Chạy ở ba chỗ, cùng một code:
 - nút **🔄 Đồng bộ code (máy chính)** trong Tool Manager: có vi phạm thì không commit, không đẩy, báo lỗi ở dòng
   trạng thái Git;
 - `git commit` trên máy chính (hook `pre-commit` do `_sync.py` tự cài, kể cả Claude commit từ terminal);
-- tay: trong `C:\Tool` chạy `python _sync.py check` (file đang sửa) hoặc `python _sync.py check --staged`.
+- tay: trong thư mục Tool chạy `python _sync.py check` (file đang sửa) hoặc `python _sync.py check --staged`.
 
 Một dòng cố ý giữ đường dẫn cứng làm **giá trị dự phòng** (đã có kiểm tra tồn tại / biến môi trường đè được) thì thêm
 `# may-phu-ok` ở cuối dòng, kiểm tra sẽ bỏ qua dòng đó. Ngày 19/11/2026 các chỗ như vậy đang có:
@@ -105,8 +108,8 @@ Trường hợp thật sự cần commit dù còn vi phạm: `git commit --no-ve
   `_sync_backup\`). Sửa trên máy chính.
 - Tool thiếu module: tạo hoặc cài vào `.venv` của tool đó. Ví dụ Downloader và Cutter trên máy phụ:
 
-      <pythoncore-3.14>\python.exe -m venv --system-site-packages "C:\Tool\<tool>\.venv"
-      "C:\Tool\<tool>\.venv\Scripts\python.exe" -m pip install -r "C:\Tool\<tool>\requirements.txt"
+      <pythoncore-3.14>\python.exe -m venv --system-site-packages "<Tool>\<tool>\.venv"
+      "<Tool>\<tool>\.venv\Scripts\python.exe" -m pip install -r "<Tool>\<tool>\requirements.txt"
 
 - Không `pip install --user` vào `C:\Python314` để sửa lỗi cho Studio: tiến trình của Tool Manager không thấy thư mục
   user.

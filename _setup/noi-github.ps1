@@ -1,7 +1,7 @@
-﻿# Noi bo tool C:\Tool cua MAY NAY vao repo GitHub chung, de dong bo code voi may kia.
+﻿# Noi bo tool cua MAY NAY vao repo GitHub chung, de dong bo code voi may kia.
 #
 #  - May chua co repo (may thu hai, bo tool chep tu truoc): sao luu moi file code khac voi ban tren GitHub
-#    vao C:\Tool\_sync_backup\<thoi gian>\ roi lay dung ban tren GitHub. Database, venv, model, du lieu
+#    vao <thu muc Tool>\_sync_backup\<thoi gian>\ roi lay dung ban tren GitHub. Database, venv, model, du lieu
 #    khong bi dung toi (chung khong nam trong Git).
 #  - May da co repo nhung chua co remote: chi them remote.
 # Chay qua noi-github.bat (bam dup), dan link repo khi duoc hoi.
@@ -74,7 +74,7 @@ if (-not $hasHead) {
         Write-Host "$saved file code cua may nay khac ban GitHub, ban cu da sao luu o $backup" -ForegroundColor Yellow
         Write-Host "(May nay co sua gi rieng thi nho Claude gop tu thu muc do vao, roi bam Dong bo trong Tool Manager.)"
     }
-    Write-Host "Xong: C:\Tool tren may nay da giong ban tren GitHub." -ForegroundColor Green
+    Write-Host "Xong: $Root tren may nay da giong ban tren GitHub." -ForegroundColor Green
 } else {
     Write-Host "May nay da co repo. Bam 'Dong bo code' trong Tool Manager de day/keo." -ForegroundColor Green
 }

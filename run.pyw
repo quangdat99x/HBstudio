@@ -1,6 +1,6 @@
 """
 🎬 Tool Manager — Launcher for all video tools.
-Double-click to open. Manages YouTube Downloader, Video Cutter, Podcast Zoom.
+Double-click to open. Manages the tool set.
 """
 import os
 import sys
@@ -152,7 +152,7 @@ TOOLS = {
         'type': 'flask',
     },
     'zoomer': {
-        'name': 'Podcast Zoom',
+        'name': 'Video Remake',
         'icon': '🔍',
         'desc': 'Auto-zoom vào người đang nói trong video podcast',
         'dir': os.path.join(BASE_DIR, 'podcast-zoom-tool'),
@@ -191,7 +191,76 @@ TOOLS = {
         'port': 5013,
         'type': 'flask',
     },
+    'proxy4g': {
+        'name': '4G Proxy',
+        'icon': '📶',
+        'desc': 'Dongle 4G thành proxy cho profile GPMLogin, đổi IP một nút bấm, tự đổi theo lịch',
+        'dir': os.path.join(BASE_DIR, '4g-proxy'),
+        'port': 8686,
+        'type': 'node',
+        # Proxy phải sống tiếp khi đóng Tool Manager (profile GPM đang dùng nó). Tắt bằng nút Stop.
+        'keep_alive': True,
+    },
+    'copyright': {
+        'name': 'Copyright Protection',
+        'icon': '🛡️',
+        'desc': 'Theo dõi kênh YouTube trên profile GPM: báo claim bản quyền qua Telegram, tự cắt từng đoạn tới khi sạch',
+        'dir': os.path.join(BASE_DIR, 'copyright-guard'),
+        'port': 5015,
+        'type': 'flask',
+    },
+    'gpmbot': {
+        'name': 'GPM Bot',
+        'icon': '🤖',
+        'desc': 'Chạy tác vụ hàng loạt trên profile GPM Login: Gmail, đọc tin, gắn proxy Webshare, báo Telegram',
+        'dir': os.path.join(BASE_DIR, 'gpm-bot'),
+        'port': 8765,
+        # Không có biến `app` cho _tool_server.py: app.py tự chạy máy chủ giao diện khi có --server.
+        'type': 'cmd',
+        'cmd': ['app.py', '--server', '--port', '{port}'],
+        # Tắt thẳng tiến trình thì profile GPM đang chạy bị bỏ lại: dừng lượt chạy qua API trước.
+        'graceful_stop': {'stop': '/api/stop', 'state': '/api/state', 'timeout': 45},
+    },
 }
+
+
+def _graceful_stop(tool):
+    """Ask a tool to end its own work before its process is killed (GPM Bot: stop the run so profiles get closed)."""
+    gs = tool.get('graceful_stop')
+    if not gs or not _port_open(tool['port']):
+        return
+    base = f"http://127.0.0.1:{tool['port']}"
+    try:
+        _http_json(base + gs['stop'], payload={}, timeout=5)
+    except Exception:
+        return
+    deadline = time.time() + gs.get('timeout', 30)
+    while time.time() < deadline:
+        try:
+            st = _http_json(base + gs['state'], timeout=3)
+        except Exception:
+            return
+        run = st.get('run') or {}
+        assign = st.get('assign') or {}
+        if not run.get('running') and not assign.get('running'):
+            return
+        time.sleep(1)
+
+
+def _node_exe():
+    """node.exe trên PATH, không thì chỗ cài mặc định của Node.js."""
+    import shutil
+    exe = shutil.which('node')
+    if exe:
+        return exe
+    for env in ('ProgramFiles', 'ProgramFiles(x86)', 'LOCALAPPDATA'):
+        base = os.environ.get(env)
+        if base:
+            for sub in (('nodejs',), ('Programs', 'nodejs')):
+                cand = os.path.join(base, *sub, 'node.exe')
+                if os.path.exists(cand):
+                    return cand
+    return None
 
 
 class Api:
@@ -243,12 +312,28 @@ class Api:
             )
             log_file.flush()
 
+            if tool['type'] == 'node':
+                node = _node_exe()
+                if not node:
+                    log_file.close()
+                    return {'success': False, 'error': 'Chưa cài Node.js (https://nodejs.org). Cài xong mở lại Tool Manager.'}
+                cmd = [node, 'server.js']
+                env = dict(os.environ, TOOL_PORT=str(tool['port']))
+                if tool.get('keep_alive') and hasattr(subprocess, 'CREATE_NEW_PROCESS_GROUP'):
+                    creationflags |= subprocess.CREATE_NEW_PROCESS_GROUP
+            elif tool['type'] == 'cmd':
+                cmd = [python_exe] + [a.format(port=tool['port']) for a in tool['cmd']]
+                env = None
+            else:
+                cmd = [python_exe, HELPER_SCRIPT, tool['dir'], str(tool['port']), tool['type']]
+                env = None
             proc = subprocess.Popen(
-                [python_exe, HELPER_SCRIPT, tool['dir'], str(tool['port']), tool['type']],
+                cmd,
                 cwd=tool['dir'],
                 creationflags=creationflags,
                 stdout=log_file,
                 stderr=subprocess.STDOUT,
+                env=env,
             )
             self.processes[tool_id] = proc
             self.logs[tool_id] = log_file
@@ -293,6 +378,8 @@ class Api:
         # The window must go with the server: a window left open on a stopped
         # server can only answer "Failed to fetch".
         self._close_window(tool_id)
+        if tool_id in TOOLS:
+            _graceful_stop(TOOLS[tool_id])
 
         log = self.logs.pop(tool_id, None)
         if log:
@@ -517,6 +604,9 @@ class Api:
     def cleanup(self):
         """Stop all tools on exit."""
         for tid in list(self.processes.keys()):
+            if TOOLS.get(tid, {}).get('keep_alive'):
+                self._close_window(tid)   # server chạy tiếp; lần sau Tool Manager thấy cổng mở và dùng lại
+                continue
             self.stop_tool(tid)
 
 
@@ -576,7 +666,7 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
   .sync-btn .spinner { display: none; width: 11px; height: 11px; border: 2px solid #555; border-top-color: #a5b4fc;
                        border-radius: 50%; animation: spin .8s linear infinite; }
   .sync-btn.loading .spinner { display: inline-block; }
-  .sync-info { font-size: 12px; color: #777; max-width: 760px; text-align: left; user-select: text; -webkit-user-select: text; }
+  .sync-info { display: none !important; font-size: 12px; color: #777; max-width: 760px; text-align: left; user-select: text; -webkit-user-select: text; }
   .sync-info.warn { color: #fbbf24; }
   .sync-info.err { color: #f87171; }
   .sync-info.ok { color: #4ade80; }
@@ -584,14 +674,13 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
   /* Cards Grid */
   .cards {
     display: grid;
-    grid-template-columns: repeat(6, 1fr);
+    grid-template-columns: repeat(5, 1fr);
     gap: 14px;
     flex: 1;
     min-height: 0;
   }
-  /* Cửa sổ mặc định (1160px) không đủ chỗ cho 6 thẻ một hàng → 3 × 2. */
+  /* 10 thẻ = 5 × 2. Cửa sổ mặc định (1160px) hẹp → thẻ dạng gọn (icon bên trái). */
   @media (max-width: 1400px) {
-    .cards { grid-template-columns: repeat(3, 1fr); }
     .cards .card {
       display: grid; grid-template-columns: 56px 1fr; align-items: center; justify-items: start;
       grid-template-areas: "icon name" "icon status" "desc desc" "act act";
@@ -647,6 +736,9 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
   .card[data-tool="creater"]    { --accent: #f472b6; }
   .card[data-tool="watcher"]    { --accent: #38bdf8; }
   .card[data-tool="dub"]        { --accent: #f472b6; }
+  .card[data-tool="copyright"]  { --accent: #ef4444; }
+  .card[data-tool="proxy4g"]    { --accent: #10b981; }
+  .card[data-tool="gpmbot"]     { --accent: #818cf8; }
 
   .card-icon {
     font-size: 40px;
@@ -946,14 +1038,13 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
 
   <div class="header">
     <h1>🎬 Tool Manager</h1>
-    <p>Quản lý YouTube Downloader · Video Cutter · Podcast Zoom · Hổ Báo Studio · Creater Vid · Video Watcher</p>
     <div class="sync-bar">
-      <button class="sync-btn" id="sync-btn" onclick="syncNow()" title="Chỉ máy chính được đẩy code lên GitHub; máy khác chỉ kéo bản của máy chính về">
+      <button class="sync-btn" id="sync-btn" onclick="syncNow()">
         <span class="spinner"></span><span class="label">🔄 Đồng bộ code</span></button>
       <span class="sync-info" id="sync-info">đang kiểm tra bản mới…</span>
     </div>
     <div class="sync-bar">
-      <button class="sync-btn" id="data-btn" onclick="chooseDataRoot()" title="Thư mục chứa data của máy này (video, clip, cutlist, dự án). Bên trong luôn cùng một format trên mọi máy">
+      <button class="sync-btn" id="data-btn" onclick="chooseDataRoot()">
         <span class="spinner"></span><span class="label">📁 Thư mục data</span></button>
       <span class="sync-info" id="data-info">…</span>
     </div>
@@ -964,7 +1055,6 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
     <div class="card" data-tool="downloader" id="card-downloader">
       <div class="card-icon">📥</div>
       <div class="card-name">YouTube Downloader</div>
-      <div class="card-desc">Download video từ YouTube với nhiều định dạng và chất lượng</div>
       <div class="status">
         <span class="status-dot"></span>
         <span class="status-text">Stopped</span>
@@ -983,7 +1073,6 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
     <div class="card" data-tool="cutter" id="card-cutter">
       <div class="card-icon">✂️</div>
       <div class="card-name">Video Cutter</div>
-      <div class="card-desc">Cắt video theo timestamp, hỗ trợ Whisper transcript tự động</div>
       <div class="status">
         <span class="status-dot"></span>
         <span class="status-text">Stopped</span>
@@ -1001,8 +1090,7 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
     <!-- Zoomer -->
     <div class="card" data-tool="zoomer" id="card-zoomer">
       <div class="card-icon">🔍</div>
-      <div class="card-name">Podcast Zoom</div>
-      <div class="card-desc">Auto-zoom vào người đang nói trong video podcast</div>
+      <div class="card-name">Video Remake</div>
       <div class="status">
         <span class="status-dot"></span>
         <span class="status-text">Stopped</span>
@@ -1021,7 +1109,6 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
     <div class="card" data-tool="studio" id="card-studio">
       <div class="card-icon">🎬</div>
       <div class="card-name">Hổ Báo Studio</div>
-      <div class="card-desc">Pipeline tự động: video → transcript → chọn nội dung → cắt → zoom → kho highlight</div>
       <div class="status">
         <span class="status-dot"></span>
         <span class="status-text">Stopped</span>
@@ -1040,7 +1127,6 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
     <div class="card" data-tool="creater" id="card-creater">
       <div class="card-icon">🎥</div>
       <div class="card-name">Creater Vid</div>
-      <div class="card-desc">Làm phim tài liệu 6 bước: kịch bản → nhân vật → phân cảnh → hình ảnh → footage → render</div>
       <div class="status">
         <span class="status-dot"></span>
         <span class="status-text">Stopped</span>
@@ -1059,7 +1145,6 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
     <div class="card" data-tool="watcher" id="card-watcher">
       <div class="card-icon">👁️</div>
       <div class="card-name">Video Watcher</div>
-      <div class="card-desc">Cho Claude "xem" video: cắt cảnh, contact sheet, transcript, nhịp dựng → mổ xẻ công thức để bắt chước</div>
       <div class="status">
         <span class="status-dot"></span>
         <span class="status-text">Stopped</span>
@@ -1078,7 +1163,6 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
     <div class="card" data-tool="dub" id="card-dub">
       <div class="card-icon">🎙️</div>
       <div class="card-name">Lồng Tiếng</div>
-      <div class="card-desc">Thuyết minh video: Whisper → dịch → giọng ElevenLabs → khớp thời gian, hạ tiếng gốc</div>
       <div class="status">
         <span class="status-dot"></span>
         <span class="status-text">Stopped</span>
@@ -1090,6 +1174,60 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
         </button>
         <button class="btn btn-open" onclick="openTool('dub')" disabled>Mở</button>
         <button class="btn btn-stop" onclick="stopTool('dub')" disabled>■ Stop</button>
+      </div>
+    </div>
+
+    <!-- 4G Proxy -->
+    <div class="card" data-tool="proxy4g" id="card-proxy4g">
+      <div class="card-icon">📶</div>
+      <div class="card-name">4G Proxy</div>
+      <div class="status">
+        <span class="status-dot"></span>
+        <span class="status-text">Stopped</span>
+      </div>
+      <div class="card-actions">
+        <button class="btn btn-start" onclick="startTool('proxy4g')">
+          <span class="spinner"></span>
+          <span class="btn-label">▶ Start</span>
+        </button>
+        <button class="btn btn-open" onclick="openTool('proxy4g')" disabled>Mở</button>
+        <button class="btn btn-stop" onclick="stopTool('proxy4g')" disabled>■ Stop</button>
+      </div>
+    </div>
+
+    <!-- Copyright Protection -->
+    <div class="card" data-tool="copyright" id="card-copyright">
+      <div class="card-icon">🛡️</div>
+      <div class="card-name">Copyright Protection</div>
+      <div class="status">
+        <span class="status-dot"></span>
+        <span class="status-text">Stopped</span>
+      </div>
+      <div class="card-actions">
+        <button class="btn btn-start" onclick="startTool('copyright')">
+          <span class="spinner"></span>
+          <span class="btn-label">▶ Start</span>
+        </button>
+        <button class="btn btn-open" onclick="openTool('copyright')" disabled>Mở</button>
+        <button class="btn btn-stop" onclick="stopTool('copyright')" disabled>■ Stop</button>
+      </div>
+    </div>
+
+    <!-- GPM Bot -->
+    <div class="card" data-tool="gpmbot" id="card-gpmbot">
+      <div class="card-icon">🤖</div>
+      <div class="card-name">GPM Bot</div>
+      <div class="status">
+        <span class="status-dot"></span>
+        <span class="status-text">Stopped</span>
+      </div>
+      <div class="card-actions">
+        <button class="btn btn-start" onclick="startTool('gpmbot')">
+          <span class="spinner"></span>
+          <span class="btn-label">▶ Start</span>
+        </button>
+        <button class="btn btn-open" onclick="openTool('gpmbot')" disabled>Mở</button>
+        <button class="btn btn-stop" onclick="stopTool('gpmbot')" disabled>■ Stop</button>
       </div>
     </div>
   </div>
@@ -1217,7 +1355,7 @@ DASHBOARD_HTML = r"""<!DOCTYPE html>
     const btn = document.getElementById('sync-btn');
     if (!syncIsMain && syncLast && ((syncLast.changes || []).length || syncLast.ahead) &&
         !confirm('Máy này là máy phụ, không được đẩy code lên GitHub.\n\nCác file sửa trên máy này sẽ được sao lưu vào ' +
-                 'C:\\Tool\\_sync_backup\\ rồi bỏ, code về đúng bản của máy chính ' + syncLast.main_machine + '.\n\nTiếp tục?')) return;
+                 '_sync_backup\\ (trong thư mục Tool) rồi bỏ, code về đúng bản của máy chính ' + syncLast.main_machine + '.\n\nTiếp tục?')) return;
     btn.disabled = true; btn.classList.add('loading');
     setSyncInfo('đang đồng bộ (lần đầu có thể mở trình duyệt để đăng nhập GitHub)…');
     try {

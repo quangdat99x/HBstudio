@@ -41,6 +41,10 @@ class Step:
     goal_ds: str = ""
     does_ds: tuple[str, ...] = field(default_factory=tuple)
     gate_ds: str = ""
+    # ... and when an event is re-enacted from a fact file in a 3D set built in Blender (pipeline "recon")
+    goal_rc: str = ""
+    does_rc: tuple[str, ...] = field(default_factory=tuple)
+    gate_rc: str = ""
 
     def text(self, project: dict | None) -> dict:
         pipe = (project or {}).get("pipeline")
@@ -50,6 +54,8 @@ class Step:
             return {"goal": self.goal_st, "does": self.does_st, "gate": self.gate_st or self.gate}
         if pipe == "dossier" and self.goal_ds:
             return {"goal": self.goal_ds, "does": self.does_ds, "gate": self.gate_ds or self.gate}
+        if pipe == "recon" and self.goal_rc:
+            return {"goal": self.goal_rc, "does": self.does_rc, "gate": self.gate_rc or self.gate}
         return {"goal": self.goal, "does": self.does, "gate": self.gate}
 
 
@@ -64,7 +70,16 @@ DOC_STEPS: tuple[Step, ...] = (
           "Lập bản thiết kế dự án: khung xương các hồi, nguyên liệu cần, kế hoạch các bước sau, ngân sách (🧭 Sơ đồ dự án)"),
          ("1_script/research.md", "1_script/sources.json", "1_script/script.json", "1_script/blueprint.json", "1_script/script.md"),
          "Duyệt = chốt nội dung phim và bản thiết kế dự án. Sau đó mới tuyển nhân vật.",
-         "Không tốn phí API.", "2.1"),
+         "Không tốn phí API.", "2.1",
+         goal_rc="Lập hồ sơ sự việc từ tài liệu gốc (dòng thời gian, người, nơi chốn, vật, trích dẫn, điểm tranh cãi), "
+                 "rồi viết kịch bản mà mỗi câu lời dẫn chỉ ra dữ kiện nó dựa vào.",
+         does_rc=("Chốt câu hỏi trung tâm của sự việc và kiểm bốn điều kiện chọn đề tài (không gian/thời gian, câu hỏi, nguồn, rủi ro)",
+                  "Tìm tài liệu gốc theo loại đề tài: bản án, cáo trạng, sử liệu, chính văn tác phẩm, bản văn Kinh Thánh; không lấy video kênh khác làm nguồn",
+                  "Lập hồ sơ sự việc (dossier.json): từng dữ kiện có thời điểm, nơi, ai, làm gì, nguồn và mức A (có tài liệu) / B (suy luận) / C (minh họa)",
+                  "Ghi điểm tranh cãi, điều chưa biết, rủi ro pháp lý, bản quyền, người còn sống",
+                  "Viết kịch bản: mở bằng khoảnh khắc căng nhất; mỗi beat ghi dữ kiện dựa vào và mức A/B/C",
+                  "Một agent độc lập soát từng câu lời dẫn với nguồn; ghi kết quả vào hồ sơ; lập bản thiết kế dự án"),
+         gate_rc="Duyệt = chốt hồ sơ sự việc và kịch bản. Xem tab Hồ sơ sự việc: dữ kiện nào mức nào, điểm nào còn tranh cãi."),
     Step("cast", 2, "Tuyển nhân vật", "🎭",
          "Lập danh sách vai, ngoại hình bám nguồn và niên đại, tư thế cần, ảnh thử vai để chọn.",
          ("Gom các nhân vật xuất hiện trong kịch bản: chính, phụ, đám đông, người dẫn",
@@ -79,7 +94,13 @@ DOC_STEPS: tuple[Step, ...] = (
                   "Người thật: tìm ảnh thật có nguồn và giấy phép (Wikimedia Commons, ảnh chính phủ, kho lưu trữ, ảnh báo chí)",
                   "Tổ chức: logo thật; địa điểm: ảnh thật hoặc bản đồ",
                   "Chỉ vai không thể có ảnh (cổ đại, nhân vật vô danh) mới thử vai AI, ghi rõ «tái hiện»"),
-         gate_ds="Duyệt hồ sơ nhân vật: ảnh thật nào dùng cho ai, vai nào phải tái hiện AI."),
+         gate_ds="Duyệt hồ sơ nhân vật: ảnh thật nào dùng cho ai, vai nào phải tái hiện AI.",
+         goal_rc="Lập bảng nhân vật của sự việc: mỗi người một người nộm không mặt, phân biệt bằng vóc dáng và màu, không dựng mặt người thật.",
+         does_rc=("Lấy danh sách người từ hồ sơ sự việc: vai trò, tình trạng pháp lý, có được nêu tên không",
+                  "Mỗi người: kiểu người nộm (nam, nữ, trẻ em, trùm mũ), chiều cao tương đối, màu, cách gọi trên màn hình",
+                  "Người chưa bị kết án, nạn nhân, trẻ em: ghi rõ cách thể hiện an toàn (không tên, không đặc điểm nhận dạng)",
+                  "Không vẽ ảnh thử vai: cách dựng này không dùng ảnh chân dung"),
+         gate_rc="Duyệt bảng nhân vật: ai được nêu tên, ai chỉ là bóng người."),
     Step("scenes", 3, "Phân cảnh & bối cảnh", "🗺️",
          "Chia kịch bản thành các cảnh 3D, lập danh sách bối cảnh, ảnh cần vẽ (prompt, model, chi phí) và footage cần.",
          ("Chia các beat thành cảnh dựng được: bối cảnh, các lớp sâu, nhân vật và tư thế, máy quay, hiệu ứng, âm thanh",
@@ -109,7 +130,16 @@ DOC_STEPS: tuple[Step, ...] = (
                   "Danh sách bằng chứng: link nguồn, giấy phép, loại (ảnh, trang cần chụp + cụm từ highlight, logo, footage cũ)",
                   "Mỗi cảnh một shot hồ sơ (photos, doc, board, archive, logo, years) đồng bộ theo lời dẫn",
                   "Cảnh tái hiện AI (xếp lớp) chỉ khi không có tư liệu, ghi lý do; chuyển cảnh, màu, chữ động"),
-         gate_ds="Duyệt = duyệt danh sách bằng chứng sẽ tải/chụp, các cảnh tái hiện AI và số tiền sẽ tiêu ở bước 4."),
+         gate_ds="Duyệt = duyệt danh sách bằng chứng sẽ tải/chụp, các cảnh tái hiện AI và số tiền sẽ tiêu ở bước 4.",
+         goal_rc="Lập phiếu cảnh: mỗi cảnh ghi bối cảnh 3D, giờ, hành động, góc máy, dữ kiện dựa vào, mức A/B/C và công cụ dựng "
+                 "(Blender, sơ đồ 3D three.js, ảnh AI + camera, đồ họa).",
+         does_rc=("Gom địa điểm của hồ sơ thành ít bối cảnh 3D nhất: một bối cảnh dựng một lần, dùng cho nhiều góc máy và nhiều giờ",
+                  "Mỗi bối cảnh: mặt bằng, kích thước, vật thể cần dựng, lấy từ dữ kiện nào; chỗ nào không có tài liệu thì ghi là minh họa",
+                  "Mỗi cảnh: hành động từng khung chính, góc máy, thời lượng, dữ kiện, mức A/B/C và nhãn sẽ hiện trên hình",
+                  "Chọn công cụ từng cảnh: Blender cho cảnh cận có ánh sáng và cảm xúc, sơ đồ 3D (three.js) cho «ai ở đâu, đi đường nào», "
+                  "ảnh AI + parallax cho cảnh không khí, đồ họa cho tin nhắn, bản đồ, trích dẫn",
+                  "Danh sách ảnh AI cần vẽ (nếu có) kèm chi phí"),
+         gate_rc="Duyệt = duyệt phiếu cảnh, nhãn A/B/C của từng cảnh và số tiền ảnh AI (nếu có)."),
     Step("images", 4, "Render hình ảnh", "🖼️",
          "Vẽ ảnh gốc nhân vật, biến thể, nền bối cảnh và đạo cụ; tách nền trên máy; đo điểm neo.",
          ("Kiểm tra API key và số dư (gen.py check); mỗi ảnh tự ghi chi phí vào notes/costs.json",
@@ -138,7 +168,14 @@ DOC_STEPS: tuple[Step, ...] = (
                   "Chụp trang web/tài liệu bằng pagecap.mjs: ảnh trang + toạ độ từng cụm cần highlight",
                   "Chuẩn hoá: tách nền chân dung (miễn phí), cắt khung, soát chữ đọc được khi phóng to",
                   "Vẽ lớp AI cho cảnh tái hiện (nếu có); ghép bảng xem nhanh bằng chứng theo hồi"),
-         gate_ds="Xem bảng bằng chứng, nhắn thay ảnh chưa ưng hoặc bỏ, rồi Duyệt."),
+         gate_ds="Xem bảng bằng chứng, nhắn thay ảnh chưa ưng hoặc bỏ, rồi Duyệt.",
+         goal_rc="Dựng bối cảnh 3D bằng script Blender (reconkit), render ảnh thử độ phân giải thấp cho từng cảnh; vẽ ảnh AI cho cảnh không khí.",
+         does_rc=("Viết film/blender/<tên>.py từ bộ kit reconkit: bối cảnh dựng một lần, mỗi cảnh một nhánh diễn viên + camera",
+                  "Render ảnh thử 2–3 khung mỗi cảnh ở 50% (vài chục giây mỗi ảnh), ghép bảng xem nhanh",
+                  "Soát: đúng mặt bằng của hồ sơ, người không trượt chân, không xuyên vật, đủ sáng, lấy nét đúng chủ thể",
+                  "Ảnh AI cho cảnh không khí và nền của cảnh đồ họa (nếu phiếu cảnh có)",
+                  "Lưu file .blend của bối cảnh để người dùng mở bằng tay khi muốn"),
+         gate_rc="Xem bảng ảnh thử từng cảnh, nhắn sửa bối cảnh, hành động, góc máy, rồi Duyệt. Sau bước này mới render đủ khung."),
     Step("footage", 5, "Footage & âm thanh", "🎞️",
          "Footage có giấy phép (tải sau khi bạn duyệt), clip trích, lời dẫn bằng giọng đọc, kế hoạch nhạc và hiệu ứng âm thanh.",
          ("Đề xuất footage: hiệu ứng lửa/khói quay thật, tư liệu, clip phỏng vấn, kèm nguồn, giấy phép, dung lượng",
@@ -172,6 +209,13 @@ DOC_STEPS: tuple[Step, ...] = (
          does_ds=("Viết scenes/config.json: mỗi cảnh một shot (photos, doc, board, archive, logo, years), mốc theo lời dẫn",
                   "Clip phỏng vấn (QuoteClip), bản đồ (mẫu news-map), số đếm, cảnh tái hiện (LayerScene) giữ cách cũ",
                   "Soát ảnh tĩnh lúc highlight đang quét, lúc thẻ vừa đáp, đầu/giữa/cuối mỗi cảnh",
+                  "Trộn âm thanh −15 LUFS, render out/<tên>_v<N>.mp4 (không ghi đè bản cũ), QA trên chính file MP4"),
+         goal_rc="Render đủ khung các cảnh Blender theo độ dài lời dẫn, ghép với cảnh ảnh AI, đồ họa, nhãn A/B/C, phụ đề và âm thanh; render MP4 và QA.",
+         does_rc=("Chốt số khung mỗi cảnh theo lời dẫn đã thu, render từng cảnh Blender thành film/public/blender/<cảnh>.mp4 (GPU, khoảng 1,5 s mỗi khung)",
+                  "Cảnh sơ đồ 3D dựng bằng bộ kit plan3d ngay trong engine (render cùng phim, không qua Blender)",
+                  "Clip camera cho ảnh AI (parallax), cảnh đồ họa bằng code trong engine",
+                  "Dựng timeline: clip làm nền cảnh, nhãn mức A/B/C ở góc, đồng hồ/địa điểm, phụ đề; tiếng động khớp hành động trong hình",
+                  "Soát ảnh tĩnh mỗi cảnh: nhãn đúng mức, giờ và chữ trên hình khớp hồ sơ sự việc",
                   "Trộn âm thanh −15 LUFS, render out/<tên>_v<N>.mp4 (không ghi đè bản cũ), QA trên chính file MP4")),
     Step("metadata", 7, "Metadata YouTube", "📈",
          "Tối ưu metadata để đăng YouTube: tiêu đề, mô tả có chương, thẻ, hashtag, thumbnail, phụ đề.",
@@ -376,7 +420,53 @@ def _check_script(d: Path, p: dict) -> tuple[list[str], str]:
     if missing and ids:
         out.append("⚠ beat dẫn nguồn không có trong sources.json: " + ", ".join(map(str, missing[:8])))
     summary = f"{len(beats)} beat · {mmss(total)}" + (f" (tối thiểu {mmss(target)})" if target else "") + (f" · {len(ids)} nguồn" if ids else "")
+    if p.get("pipeline") == "recon":
+        extra, note = _check_dossier(d, beats, ids)
+        out += extra
+        summary += note
     return out, summary
+
+
+LEVELS = {"A": "có tài liệu", "B": "suy luận", "C": "minh họa"}
+# how a scene of a "recon" film is built: Blender shot, three.js site plan (engine src/plan3d), AI still + camera, code graphics
+RECON_TOOLS = ("blender", "three", "parallax", "graphic")
+
+
+def _check_dossier(d: Path, beats: list, source_ids: set) -> tuple[list[str], str]:
+    """The fact file of a "recon" film (1_script/dossier.json): every fact has a level, the documented ones (A) have
+    sources, every narrated beat points at facts, and an independent pass has read the script against the sources."""
+    path = d / "1_script" / "dossier.json"
+    if not path.exists():
+        return ["thiếu 1_script/dossier.json (hồ sơ sự việc)"], ""
+    ds = read_json(path)
+    if not isinstance(ds, dict):
+        return ["dossier.json không đọc được (JSON lỗi)"], ""
+    facts = [f for f in _list(ds.get("facts")) if isinstance(f, dict)]
+    out = [] if facts else ["dossier.json chưa có dữ kiện (facts)"]
+    fids = {f.get("id") for f in facts}
+    nolevel = [f.get("id") for f in facts if f.get("level") not in LEVELS]
+    if nolevel:
+        out.append(f"⚠ {len(nolevel)} dữ kiện chưa ghi mức A/B/C: " + ", ".join(map(str, nolevel[:8])))
+    unsourced = [f.get("id") for f in facts if f.get("level") == "A" and not _list(f.get("sources"))]
+    if unsourced:
+        out.append(f"⚠ {len(unsourced)} dữ kiện mức A không có nguồn: " + ", ".join(map(str, unsourced[:8])))
+    lost = sorted({str(s) for f in facts for s in _list(f.get("sources")) if source_ids and s not in source_ids})
+    if lost:
+        out.append("⚠ dữ kiện dẫn nguồn không có trong sources.json: " + ", ".join(lost[:8]))
+    spoken = [b for b in beats if str(b.get("narration") or "").strip()]
+    bare = [b.get("id") for b in spoken if not _list(b.get("facts"))]
+    if bare:
+        out.append(f"⚠ {len(bare)} beat có lời dẫn nhưng không gắn dữ kiện nào: " + ", ".join(map(str, bare[:8])))
+    ghost = sorted({str(x) for b in beats for x in _list(b.get("facts")) if x not in fids})
+    if ghost:
+        out.append("⚠ beat gắn dữ kiện không có trong hồ sơ: " + ", ".join(ghost[:8]))
+    review = ds.get("review") if isinstance(ds.get("review"), dict) else None
+    if not review:
+        out.append("⚠ chưa có lượt soát độc lập (dossier.json: review)")
+    elif [x for x in _list(review.get("problems")) if isinstance(x, dict) and not x.get("fixed")]:
+        out.append("⚠ lượt soát độc lập còn điểm chưa sửa")
+    count = {k: sum(1 for f in facts if f.get("level") == k) for k in LEVELS}
+    return out, f" · {len(facts)} dữ kiện (A {count['A']} · B {count['B']} · C {count['C']})"
 
 
 def _check_cast(d: Path, p: dict) -> tuple[list[str], str]:
@@ -418,6 +508,24 @@ def _check_scenes(d: Path, p: dict) -> tuple[list[str], str]:
     if budget and est + spent > budget:
         out.append(f"⚠ ước tính ${est:.2f} + đã tiêu ${spent:.2f} vượt ngân sách ${budget:.2f}")
     total = sum(_num(x.get("duration_sec")) for x in scenes)
+    if p.get("pipeline") == "recon":
+        # every scene says what it rests on (level A/B/C, shown as a label) and which tool builds it
+        nolevel = [x.get("id") for x in scenes if x.get("basis") not in LEVELS]
+        if nolevel:
+            out.append(f"⚠ {len(nolevel)} cảnh chưa ghi mức A/B/C (basis): " + ", ".join(map(str, nolevel[:8])))
+        nofact = [x.get("id") for x in scenes if x.get("basis") == "A" and not _list(x.get("facts"))]
+        if nofact:
+            out.append(f"⚠ {len(nofact)} cảnh mức A không gắn dữ kiện: " + ", ".join(map(str, nofact[:8])))
+        sets = {x.get("id") for x in _list(s.get("sets")) if isinstance(x, dict)}
+        noset = sorted({str(x.get("set")) for x in scenes if x.get("tool") in ("blender", "three") and x.get("set") not in sets})
+        if noset:
+            out.append("⚠ cảnh 3D dùng bối cảnh không có trong sets: " + ", ".join(noset[:6]))
+        tools = {t: sum(1 for x in scenes if x.get("tool") == t) for t in RECON_TOOLS}
+        notool = [x.get("id") for x in scenes if x.get("tool") not in RECON_TOOLS]
+        if notool:
+            out.append(f"⚠ {len(notool)} cảnh chưa chọn công cụ (tool: " + " | ".join(RECON_TOOLS) + "): " + ", ".join(map(str, notool[:8])))
+        return out, (f"{len(scenes)} cảnh · {mmss(total)} · {len(sets)} bối cảnh 3D · Blender {tools['blender']} · "
+                     f"sơ đồ 3D {tools['three']} · ảnh AI {tools['parallax']} · đồ họa {tools['graphic']} · ~${est:.2f}")
     if p.get("pipeline") == "dossier":
         # every real document / photo the film will download or capture is listed with where it comes from
         ev = [x for x in _list(s.get("evidence")) if isinstance(x, dict)]
@@ -507,6 +615,14 @@ def _view_script(d: Path, p: dict) -> dict:
     src = read_json(d / "1_script" / "sources.json")
     out = {"research_md": _md(d, "1_script/research.md"), "script_md": _md(d, "1_script/script.md"),
            "script": s if isinstance(s, dict) else None, "sources": [], "claims": []}
+    ds = read_json(d / "1_script" / "dossier.json")
+    if isinstance(ds, dict):                # the fact file of a "recon" film
+        ds["facts"] = [f for f in _list(ds.get("facts")) if isinstance(f, dict)]
+        for k in ("people", "places", "disputes"):
+            ds[k] = [x for x in _list(ds.get(k)) if isinstance(x, dict)]
+        ds["unknowns"] = [str(x) for x in _list(ds.get("unknowns"))]
+        ds["review"] = ds.get("review") if isinstance(ds.get("review"), dict) else None
+        out["dossier"] = ds
     if isinstance(src, dict):
         out["sources"] = [x for x in _list(src.get("sources")) if isinstance(x, dict)]
         out["claims"] = [x for x in _list(src.get("claims")) if isinstance(x, dict)]
@@ -549,8 +665,8 @@ def _view_scenes(d: Path, p: dict) -> dict:
 
 
 IMG_EXT = (".png", ".jpg", ".jpeg", ".webp")
-KIND_ORDER = ("evidence", "document", "logo", "archival", "map", "card", "layers", "frame", "character", "variant", "plate", "prop", "additive")
-KIND_NAMES = {"evidence": "Ảnh thật (hồ sơ)", "document": "Trang tài liệu (highlight)", "logo": "Biểu tượng tổ chức",
+KIND_ORDER = ("blender", "evidence", "document", "logo", "archival", "map", "card", "layers", "frame", "character", "variant", "plate", "prop", "additive")
+KIND_NAMES = {"blender": "Ảnh thử cảnh 3D (Blender)", "evidence": "Ảnh thật (hồ sơ)", "document": "Trang tài liệu (highlight)", "logo": "Biểu tượng tổ chức",
               "archival": "Ảnh, video thật của tin", "map": "Bản đồ", "card": "Thẻ chữ, số liệu", "layers": "Bảng ghép lớp từng cảnh (xếp lớp)", "frame": "Ảnh cảnh liền khối (→ 3D)", "character": "Nhân vật (ảnh gốc)", "variant": "Biến thể nhân vật",
               "plate": "Nền bối cảnh",
               "prop": "Đạo cụ", "additive": "Sương, ánh sáng", "other": "Khác"}

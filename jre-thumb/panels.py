@@ -13,7 +13,7 @@ at the panel's own geometry with add_image. The centre image gets the template's
 
 Plan: the JSON that `frames.py crop --plan` / `fill --plan` write (slots.left/right/center with
 `img`, `element` {left,top,width,height} and `image_box` {left,top,width,height}).
-Run: py -3.14 -X utf8 C:\\Tool\\jre-thumb\\panels.py thumb_plan.json DIR
+Run: py -3.14 -X utf8 <Tool>/jre-thumb/panels.py thumb_plan.json DIR
 """
 import json
 import sys

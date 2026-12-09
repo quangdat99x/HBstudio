@@ -1,17 +1,21 @@
 {% extends "base.html" %}
 {% set title = "Khách mời" %}
+{% macro guest_name(x) %}<span class="guest-hover" data-guest-card="{{ x.id }}">
+  {%- if x.photo_url %}<img class="guest-ava" src="{{ x.photo_url }}" alt="" loading="lazy" referrerpolicy="no-referrer">
+  {%- else %}<span class="guest-ava none">{{ x.name[:1] }}</span>{% endif %}<b>{{ x.name }}</b></span>{% endmacro %}
 {% macro guest_row(x, secondary) %}
   <li class="guest-row {{ 'secondary' if secondary }}" data-name="{{ x.name|lower }}">
     <div class="guest-line">
       {% if x.yt_trend is not none %}<span class="pill trend-pill" title="độ tìm kiếm YouTube: hạng {{ x.trend_rank }}/{{ ov.measured }} · {{ x.yt_trend_note }} · đo {{ (x.yt_trend_at or '')[:10] }}">▶ {{ '%.0f'|format(x.yt_trend) if x.yt_trend >= 1 else ('<1' if x.yt_trend > 0 else '0') }}</span>{% endif %}
-      <b>{{ x.name }}</b>
+      {{ guest_name(x) }}
       {% for e in x.episodes %}<a class="pill ep" href="/episodes/{{ e.id }}">{{ e.id }}</a>{% endfor %}
       <span class="muted small">{{ x.highlights }} highlight{% if x.zoomed %} · {{ x.zoomed }} đã zoom{% endif %}</span>
       {% if secondary %}<span class="muted small">· nhóm chính: {{ ov.names.get(x.group_slug, '?') }}</span>{% endif %}
       {% if x.source == 'manual' %}<span class="pill" title="nhóm do bạn chọn, Claude không đổi">✋ sửa tay</span>{% endif %}
       <span class="grow"></span>
       <button class="btn btn-tiny btn-ghost" data-id="{{ x.id }}" data-name="{{ x.name }}" data-group="{{ x.group_slug or '' }}"
-        data-also="{{ x.also|join(',') }}" data-expertise="{{ x.expertise or '' }}" onclick="editGuest(this)">Sửa nhóm</button>
+        data-also="{{ x.also|join(',') }}" data-expertise="{{ x.expertise or '' }}"
+        data-photo="{{ x.photo_url if x.photo_source == 'manual' else '' }}" onclick="editGuest(this)">Sửa nhóm</button>
     </div>
     {% if x.expertise and not secondary %}<div class="small">{{ x.expertise }}</div>{% endif %}
     {% if x.spread and not secondary %}<div class="small muted" title="số highlight theo theme chính, nhóm có tổng điểm cao nhất đứng đầu">clip:
@@ -38,6 +42,12 @@
     <button class="btn btn-small btn-ghost js-trends" onclick="runTrends(true)">Đo lại tất cả</button>
     <button class="btn btn-small btn-ghost" onclick="document.getElementById('trends-dialog').showModal()">Mốc so sánh</button>
   </div>
+  <div class="card-body row wrap gap">
+    <span class="small muted">Ảnh khách: {{ ov.guests|selectattr('photo_url')|list|length }}/{{ ov.guests|length }} khách có ảnh · trỏ chuột vào tên để xem ảnh và hồ sơ khách (Guest Card).</span>
+    <span class="grow"></span>
+    <button class="btn btn-small btn-primary js-photos" onclick="fetchPhotos(false)" title="Wikipedia (trang trùng đúng tên khách), không có thì ảnh thumbnail YouTube của tập">Lấy ảnh khách</button>
+    <button class="btn btn-small btn-ghost js-photos" onclick="fetchPhotos(true)" title="Tìm lại ảnh cho mọi khách, trừ ảnh bạn tự dán">Lấy lại tất cả</button>
+  </div>
   <div class="card-body small muted" id="trends-status">
     {% if trends.running %}Đang đo: {{ trends.done }}/{{ trends.total }} · {{ trends.message }}
     {% elif trends.error %}<span class="danger">{{ trends.error }}</span>
@@ -56,7 +66,7 @@
   {% set top = ov.ranking[0].yt_trend or 1 %}
   <ol class="guest-list">{% for x in ov.ranking %}
     <li class="guest-row" data-name="{{ x.name|lower }}"><div class="guest-line">
-      <span class="muted small nowrap">#{{ loop.index }}</span><b>{{ x.name }}</b>
+      <span class="muted small nowrap">#{{ loop.index }}</span>{{ guest_name(x) }}
       <span class="muted small">{{ ov.names.get(x.group_slug, 'chưa phân nhóm') }} · {{ x.highlights }} highlight</span>
       <span class="grow"></span>
       <span class="trend-bar" style="--w:{{ [100 * x.yt_trend / top, 1]|max }}%"></span>
@@ -65,16 +75,29 @@
 </details>
 {% endif %}
 
+<section class="card group-pick">
+  <div class="card-body row wrap gap">
+    <label class="small nowrap" for="group-pick">Chủ đề</label>
+    <button class="btn btn-small btn-ghost" onclick="stepGroup(-1)" title="nhóm trước">‹</button>
+    <select class="input" id="group-pick" onchange="showGroup(this.value, true)">
+      {% if ov.unassigned %}<option value="unassigned">⚠ Chưa phân nhóm ({{ ov.unassigned|length }})</option>{% endif %}
+      {% for g in ov.groups if g.main or g.also %}<option value="{{ g.group.slug }}">{{ g.group.name_vi }} ({{ g.main|length }}{% if g.also %} + {{ g.also|length }} phụ{% endif %})</option>{% endfor %}
+      <option value="all">— Xem tất cả nhóm —</option>
+    </select>
+    <button class="btn btn-small btn-ghost" onclick="stepGroup(1)" title="nhóm sau">›</button>
+    <span class="small muted" id="group-pick-note"></span>
+  </div>
+</section>
+
+<div class="group-grid" id="group-grid">
 {% if ov.unassigned %}
-<section class="card group-card unassigned">
+<section class="card group-card unassigned" id="group-unassigned" data-slug="unassigned">
   <div class="card-header"><h2>Chưa phân nhóm ({{ ov.unassigned|length }})</h2></div>
   <ul class="guest-list">{% for x in ov.unassigned %}{{ guest_row(x, false) }}{% endfor %}</ul>
 </section>
 {% endif %}
-
-<div class="group-grid">
 {% for g in ov.groups if g.main or g.also %}
-  <section class="card group-card" id="group-{{ g.group.slug }}">
+  <section class="card group-card" id="group-{{ g.group.slug }}" data-slug="{{ g.group.slug }}">
     <div class="card-header">
       <h2>{{ g.group.name_vi }} <span class="muted">{{ g.main|length }}{% if g.also %} + {{ g.also|length }} phụ{% endif %}</span></h2>
       <a class="small nowrap" href="/search?group={{ g.group.slug }}&kind=highlight">xem highlight →</a>
@@ -101,6 +124,8 @@
   <div class="small muted" style="margin-top:10px">Nhóm phụ (tối đa 2)</div>
   <div class="gd-also">{% for g in ov.groups %}<label class="check small"><input type="checkbox" value="{{ g.group.slug }}"> {{ g.group.name_vi }}</label>{% endfor %}</div>
   <label style="margin-top:10px">Chuyên môn (1 câu)<input class="input" id="gd-expertise"></label>
+  <label style="margin-top:10px">Link ảnh<input class="input" id="gd-photo" placeholder="https://…"></label>
+  <div class="small muted">Để trống = tự lấy (Wikipedia, không có thì YouTube). Ảnh Wikipedia nhầm người trùng tên: gõ <b>-</b> để dùng ảnh YouTube của tập.</div>
   <p class="small muted">Nhóm sửa tay được giữ nguyên khi bấm "Phân nhóm lại tất cả".</p>
   <div class="row gap end">
     <button class="btn btn-small btn-ghost" onclick="document.getElementById('guest-dialog').close()">Huỷ</button>
@@ -138,9 +163,33 @@ async function pollTrends(){
   if(r.error){ box.innerHTML=''; const s=document.createElement('span'); s.className='danger'; s.textContent=r.error; box.append(s); toast(r.error); }
   else { toast(r.message||'Đã đo xong'); setTimeout(()=>location.reload(), 1200); } }
 {% if trends.running %}pollTrends();{% endif %}
-function filterGuests(q){ q=q.trim().toLowerCase();
+// One group at a time, picked in the dropdown (kept in the URL hash and across reloads); typing a name searches all groups.
+const groupPick=document.getElementById('group-pick'), GROUP_KEY='guests.group';
+function pickedGroup(){ return groupPick ? groupPick.value : 'all'; }
+function applyGroups(){
+  const q=(document.getElementById('guest-filter').value||'').trim().toLowerCase(), sel=pickedGroup();
+  const grid=document.getElementById('group-grid'), note=document.getElementById('group-pick-note');
   document.querySelectorAll('.guest-row').forEach(li=>li.hidden = !!q && !li.dataset.name.includes(q));
-  document.querySelectorAll('.group-card').forEach(c=>c.hidden = !!q && !c.querySelector('.guest-row:not([hidden])')); }
+  let hits=0;
+  document.querySelectorAll('#group-grid .group-card').forEach(c=>{
+    const match = !q || !!c.querySelector('.guest-row:not([hidden])');
+    c.hidden = q ? !match : (sel!=='all' && c.dataset.slug!==sel);
+    if(q && match) hits++; });
+  grid.classList.toggle('single', !q && sel!=='all');
+  if(note) note.textContent = q ? `đang lọc "${q}" trên mọi nhóm: ${hits} nhóm có khách khớp` : ''; }
+function showGroup(slug, remember){
+  if(!groupPick || ![...groupPick.options].some(o=>o.value===slug)) return false;
+  groupPick.value=slug;
+  if(remember){ try{ localStorage.setItem(GROUP_KEY, slug); }catch(e){}
+    history.replaceState(null, '', slug==='all' ? location.pathname+location.search : '#group-'+slug); }
+  applyGroups(); return true; }
+function stepGroup(d){ if(!groupPick) return; const n=groupPick.options.length;
+  showGroup(groupPick.options[(groupPick.selectedIndex+d+n)%n].value, true); }
+function filterGuests(){ applyGroups(); }
+function groupFromHash(){ const m=location.hash.match(/^#group-(.+)$/); return m && showGroup(decodeURIComponent(m[1]), true); }
+window.addEventListener('hashchange', ()=>{ groupFromHash() && window.scrollTo({top:groupPick.getBoundingClientRect().top+scrollY-12}); });
+if(!groupFromHash()){ let s=null; try{ s=localStorage.getItem(GROUP_KEY); }catch(e){}
+  if(!showGroup(s, false) && groupPick) showGroup(groupPick.options[0].value, false); }
 async function classify(all){
   if(all && !confirm('Claude xếp lại nhóm cho mọi khách (trừ khách bạn đã sửa tay)?')) return;
   document.querySelectorAll('.js-classify').forEach(b=>{ b.disabled=true; });
@@ -154,10 +203,74 @@ function editGuest(btn){ const d=btn.dataset, dlg=document.getElementById('guest
   document.getElementById('gd-group').value=d.group||'other';
   const also=(d.also||'').split(',').filter(Boolean);
   dlg.querySelectorAll('.gd-also input').forEach(cb=>cb.checked=also.includes(cb.value));
-  document.getElementById('gd-expertise').value=d.expertise||''; dlg.showModal(); }
+  document.getElementById('gd-expertise').value=d.expertise||'';
+  document.getElementById('gd-photo').value=d.photo||''; dlg.showModal(); }
 async function saveGuest(){ const dlg=document.getElementById('guest-dialog'), group=document.getElementById('gd-group').value;
   const also=[...dlg.querySelectorAll('.gd-also input:checked')].map(cb=>cb.value).filter(s=>s!==group).slice(0,2);
-  const r=await api('/api/guests/'+dlg.dataset.id,{group, also, expertise:document.getElementById('gd-expertise').value});
-  if(r.error){ toast(r.error); return; } dlg.close(); toast('Đã lưu nhóm'); setTimeout(()=>location.reload(),700); }
+  const r=await api('/api/guests/'+dlg.dataset.id,{group, also, expertise:document.getElementById('gd-expertise').value,
+                                                   photo:document.getElementById('gd-photo').value});
+  if(r.error){ toast(r.error); return; } dlg.close(); toast('Đã lưu'); setTimeout(()=>location.reload(),700); }
+async function fetchPhotos(all){
+  if(all && !confirm('Tìm lại ảnh cho mọi khách (giữ ảnh bạn tự dán)?')) return;
+  document.querySelectorAll('.js-photos').forEach(b=>b.disabled=true); toast('Đang tìm ảnh khách…');
+  const r=await api('/api/guests/photos',{all});
+  document.querySelectorAll('.js-photos').forEach(b=>b.disabled=false);
+  if(r.error){ toast(r.error); return; }
+  toast(r.asked ? `Đã tìm ${r.asked} khách: ${r.wiki} ảnh Wikipedia · ${r.youtube} ảnh YouTube · ${r.none} chưa có`+(r.message?` · ${r.message}`:'')
+                : (r.message||'Không có khách cần tìm ảnh'));
+  if(r.asked) setTimeout(()=>location.reload(), 1500); }
+
+// Hover card: photo + Guest Card of the guest, loaded once per guest.
+const GP_LABELS={identity:'Định danh', archetypes:'Archetype', expertise_tier1:'Chuyên môn cấp 1', expertise_tier2:'Chuyên môn cấp 2',
+  low_authority_zones:'Vùng yếu (hạ điểm)', speaking_style:'Phong cách nói', audience_wants:'Khán giả muốn nghe',
+  audience_ignores:'Khán giả bỏ qua', confidence:'Độ tin cậy hồ sơ'};
+const gpCache={}, gpPop=document.createElement('div'); gpPop.className='guest-pop'; gpPop.hidden=true; document.body.append(gpPop);
+let gpTimer=null, gpHide=null, gpFor=null;
+const gpEsc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+function gpHtml(c){
+  const photo = c.photo ? `<img class="gp-photo ${c.photo_source==='youtube'?'yt':''}" src="${gpEsc(c.photo)}" alt="" referrerpolicy="no-referrer">`
+                        : `<div class="gp-photo none">${gpEsc((c.name||'?')[0])}</div>`;
+  const src = {wiki:'ảnh Wikipedia', youtube:'ảnh thumbnail YouTube của tập', manual:'ảnh bạn dán'}[c.photo_source]||'chưa có ảnh';
+  let h=`<div class="gp-head">${photo}<div class="gp-id"><div class="gp-name">${gpEsc(c.name)}</div>`;
+  if(c.wiki_desc) h+=`<div class="small muted">${gpEsc(c.wiki_desc)}</div>`;
+  if(c.group) h+=`<div class="small"><span class="ok">${gpEsc(c.group)}</span>${c.also.length?` <span class="muted">· phụ: ${c.also.map(gpEsc).join(', ')}</span>`:''}</div>`;
+  if(c.yt_trend!=null) h+=`<div class="small muted">▶ độ tìm kiếm YouTube ${Number(c.yt_trend).toFixed(1)}</div>`;
+  h+=`<div class="gp-eps">${c.episodes.map(e=>`<a class="pill ep" href="/episodes/${gpEsc(e.id)}">${gpEsc(e.id)}</a>`).join('')}</div>`;
+  h+=`<div class="small muted">${src}${c.wiki_page?` · <a href="${gpEsc(c.wiki_page)}" target="_blank" rel="noopener">Wikipedia ↗</a>`:''}</div></div></div>`;
+  if(c.expertise) h+=`<div class="gp-exp">${gpEsc(c.expertise)}</div>`;
+  if(c.profile){
+    h+=`<div class="gp-card-title small muted">Guest Card · ${gpEsc(c.profile_episode)}</div><dl class="gp-card">`;
+    for(const [k,v] of c.profile) h+=`<dt>${GP_LABELS[k]||gpEsc(k)}</dt><dd>${Array.isArray(v)?v.map(gpEsc).join(' · '):gpEsc(v)}</dd>`;
+    h+='</dl>';
+  } else if(c.card_md){
+    h+=`<div class="gp-card-title small muted">Guest Card · ${gpEsc(c.profile_episode)}</div><div class="gp-md small">${gpEsc(c.card_md)}</div>`;
+  } else h+='<div class="small muted">Chưa có Guest Card (chưa chạy chọn nội dung cho tập của khách này).</div>';
+  return h; }
+function gpPlace(el){
+  const r=el.getBoundingClientRect(), w=gpPop.offsetWidth, hgt=gpPop.offsetHeight, m=8;
+  let x=Math.min(r.left, innerWidth-w-m), y;
+  if(r.bottom+6+hgt <= innerHeight-m) y=r.bottom+6;              // below the name
+  else if(r.top-6-hgt >= m) y=r.top-6-hgt;                       // above it
+  else {                                                         // neither fits: beside the name, never over it
+    y=Math.min(Math.max(m, r.top-hgt/3), innerHeight-hgt-m);
+    x = r.right+12+w <= innerWidth-m ? r.right+12 : Math.max(m, r.left-12-w); }
+  gpPop.style.left=Math.max(m,x)+'px'; gpPop.style.top=Math.max(m,y)+'px'; }
+async function gpShow(el){
+  const id=el.dataset.guestCard; gpFor=el;
+  if(!gpCache[id]){ gpPop.innerHTML='<div class="small muted">Đang tải…</div>'; gpPop.hidden=false; gpPlace(el);
+    try{ gpCache[id]=await (await fetch(`/api/guests/${id}/card`)).json(); }catch(e){ gpCache[id]={error:String(e)}; } }
+  if(gpFor!==el) return;
+  const c=gpCache[id]; gpPop.innerHTML = c.error ? `<div class="small danger">${gpEsc(c.error)}</div>` : gpHtml(c);
+  gpPop.hidden=false; gpPlace(el);
+  gpPop.querySelectorAll('img').forEach(i=>i.addEventListener('load',()=>gpFor===el&&gpPlace(el),{once:true})); }
+document.addEventListener('mouseover', ev=>{
+  const el=ev.target.closest('[data-guest-card]');
+  if(el){ clearTimeout(gpHide); if(gpFor===el && !gpPop.hidden) return; clearTimeout(gpTimer); gpTimer=setTimeout(()=>gpShow(el), 250); }
+  else if(ev.target.closest('.guest-pop')) clearTimeout(gpHide); });
+document.addEventListener('mouseout', ev=>{
+  if(!ev.target.closest('[data-guest-card], .guest-pop')) return;
+  const to=ev.relatedTarget; if(to && to.closest && to.closest('.guest-pop, [data-guest-card]')===ev.target.closest('.guest-pop, [data-guest-card]')) return;
+  clearTimeout(gpTimer); clearTimeout(gpHide); gpHide=setTimeout(()=>{ gpPop.hidden=true; gpFor=null; }, 200); });
+addEventListener('scroll', ()=>{ if(!gpPop.hidden && gpFor) gpPlace(gpFor); }, {passive:true});
 </script>
 {% endblock %}

@@ -47,7 +47,8 @@ def _command() -> list[str] | None:
 
 def cli_status() -> dict:
     cmd = _command()
-    base = {"token": _has_token(), "logged_in": _logged_in()}
+    auth = auth_status()
+    base = {"token": _has_token(), "logged_in": auth["logged_in"], "auth_reason": auth["reason"], "email": auth["email"]}
     if not cmd:
         return {"installed": False, "version": "", **base}
     try:
@@ -63,9 +64,86 @@ def _has_token() -> bool:
     return bool(os.environ.get("CLAUDE_CODE_OAUTH_TOKEN") or os.environ.get("ANTHROPIC_API_KEY"))
 
 
+CREDENTIALS = Path.home() / ".claude" / ".credentials.json"
+_AUTH_TTL = 60                      # seconds a `claude auth status` answer is reused
+_auth_cache: dict = {"t": 0.0, "v": None}
+_auth_fail: dict = {"mtime": None}  # credentials mtime when a run last failed with an auth error
+
+# Text the CLI prints when its login is gone or no longer accepted.
+AUTH_ERROR_MARKERS = ("not logged in", "please run /login", "run /login", "invalid api key", "authentication_error",
+                      "oauth token has expired", "oauth token revoked", "invalid bearer token", "401 unauthorized")
+
+
+def _cred_mtime() -> float | None:
+    try:
+        return CREDENTIALS.stat().st_mtime
+    except OSError:
+        return None
+
+
+def is_auth_error(text: str | None) -> bool:
+    t = (text or "").lower()
+    return any(m in t for m in AUTH_ERROR_MARKERS)
+
+
+def auth_status(force: bool = False) -> dict:
+    """Login state from `claude auth status` (the credentials file alone stays behind after a logout or expiry).
+
+    {logged_in, method, email, reason}. A run that failed with an auth error marks the login as gone until the
+    credentials file changes (a new login) or a run succeeds again."""
+    now = time.time()
+    if not force and _auth_cache["v"] is not None and now - _auth_cache["t"] < _AUTH_TTL:
+        return _auth_cache["v"]
+    res = {"logged_in": False, "method": "", "email": "", "reason": ""}
+    cmd = _command()
+    if not cmd:
+        res["reason"] = "chưa cài Claude CLI"
+    else:
+        try:
+            out = subprocess.run(cmd + ["auth", "status"], capture_output=True, text=True, encoding="utf-8",
+                                 errors="replace", timeout=30, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            st = json.loads((out.stdout or "").strip() or "{}")
+            res.update(logged_in=bool(st.get("loggedIn")), method=st.get("authMethod") or "",
+                       email=st.get("email") or st.get("emailAddress") or "")
+            if not res["logged_in"]:
+                res["reason"] = "Claude CLI đã bị đăng xuất"
+        except Exception as e:  # noqa: BLE001  (old CLI without `auth status`: fall back to the file)
+            res.update(logged_in=CREDENTIALS.exists(), reason="" if CREDENTIALS.exists() else f"không đọc được trạng thái: {e}")
+    if res["logged_in"] and _auth_fail["mtime"] is not None and _auth_fail["mtime"] == _cred_mtime():
+        res.update(logged_in=False, reason="phiên đăng nhập Claude hết hạn hoặc bị thu hồi")
+    _auth_cache.update(t=now, v=res)
+    return res
+
+
+def _note_auth(ok: bool, err: str | None) -> None:
+    if ok:
+        _auth_fail["mtime"] = None
+    elif is_auth_error(err):
+        _auth_fail["mtime"] = _cred_mtime()
+        _auth_cache["v"] = None
+
+
+def start_login() -> dict:
+    """Open a console window running `claude auth login` on this machine (the browser opens for the sign-in)."""
+    cmd = _command()
+    if not cmd:
+        return {"ok": False, "error": "Claude Code CLI chưa cài"}
+    if os.name != "nt":
+        return {"ok": False, "error": "mở terminal và chạy: claude auth login"}
+    env = dict(os.environ)
+    env.pop("CLAUDECODE", None)
+    try:
+        subprocess.Popen(cmd + ["auth", "login"], cwd=str(Path.home()), env=env,
+                         creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0))
+    except OSError as e:
+        return {"ok": False, "error": f"không mở được Claude CLI: {e}"}
+    _auth_cache["v"] = None
+    return {"ok": True, "message": "đã mở cửa sổ đăng nhập Claude: đăng nhập trong trình duyệt, "
+                                   "nếu trang hiện mã thì dán vào cửa sổ đó"}
+
+
 def _logged_in() -> bool:
-    """`/login` stores OAuth credentials in ~/.claude/.credentials.json on Windows."""
-    return (Path.home() / ".claude" / ".credentials.json").exists()
+    return auth_status()["logged_in"]
 
 
 EFFORT_LEVELS = ("low", "medium", "high", "xhigh", "max")
@@ -220,7 +298,13 @@ def run(prompt: str, *, cwd: Path | None = None, allowed_tools: str | None = Non
     if result and result not in text:
         text = (text + "\n\n" + result).strip()
     ok = proc.returncode == 0 and not is_error
-    return {"ok": ok, "error": None if ok else err_msg, "text": text, "texts": texts, "result": result, "usage": usage,
+    _note_auth(ok, err_msg)
+    auth_error = not ok and is_auth_error(err_msg)
+    if auth_error:
+        err_msg = ("Claude CLI đã bị đăng xuất: bấm \"Đăng nhập lại Claude\" (trang Cài đặt, mục Kiểm tra hệ thống) "
+                   f"rồi chạy lại. Chi tiết: {err_msg}")
+    return {"ok": ok, "error": None if ok else err_msg, "auth_error": auth_error, "text": text, "texts": texts,
+            "result": result, "usage": usage,
             "models": list(model_usage.keys()), "model_usage": model_usage,
             "cost_usd": cost, "duration_sec": round(time.time() - started, 1), "returncode": proc.returncode,
             "session_id": session_id or None, "log_path": str(log_path) if log_path else None}
@@ -280,7 +364,6 @@ def probe(model: str | None = None, effort: str | None = None) -> dict:
     """One tiny turn to show login state and which model actually answers with the given settings."""
     res = run("Reply with exactly: OK", cwd=config.BASE_DIR, permission_mode="dontAsk", max_turns=1, timeout=180,
               model=model, effort=effort, fallback_model="")
-    text = (res.get("result") or res.get("error") or "").strip()
-    res["logged_in"] = res.get("ok") or ("Not logged in" not in text and "login" not in text.lower())
+    res["logged_in"] = bool(res.get("ok")) or not res.get("auth_error")
     res["summary"] = describe_run(res)
     return res

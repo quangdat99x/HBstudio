@@ -120,7 +120,7 @@ STEP_FILES = {
     "cast": ["creater/gen.py (lệnh image: ảnh thử vai)", "creater/providers.py"],
     "scenes": ["creater/overview.py"],
     "images": ["creater/gen.py (cmd_image)", "creater/providers.py", "creater/gemini_web.py (ảnh qua gemini.google.com)",
-               "C:/Tool/bgremove (tách nền)"],
+               "../bgremove (tách nền)"],
     "footage": ["creater/gen.py (cmd_tts, cmd_sfx, cmd_video)", "creater/media.py", "creater/providers.py"],
     "render": ["engine/ (Remotion: engine/src, engine/ENGINE.md)", "parallax/"],
     "metadata": ["creater/publish.py", "creater/yt_gpm.py"],

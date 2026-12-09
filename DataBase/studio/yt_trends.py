@@ -53,8 +53,9 @@ def settings() -> dict:
 
 
 class Client:
-    def __init__(self, geo: str, period: str):
+    def __init__(self, geo: str, period: str, report: Optional[dict] = None):
         self.geo, self.period = geo, period
+        self.report = state if report is None else report      # where "waiting" messages go
         self.s = requests.Session()
         self.s.headers.update({"User-Agent": UA, "Accept-Language": "en-US,en;q=0.9"})
         self.last = 0.0
@@ -74,7 +75,7 @@ class Client:
                 if attempt == 3:
                     raise RateLimited("Google Trends từ chối vì gọi quá nhiều (429)")
                 pause = 30 * (attempt + 1)
-                state["message"] = f"Google Trends bảo chờ (429), nghỉ {pause}s rồi thử lại…"
+                self.report["message"] = f"Google Trends bảo chờ (429), nghỉ {pause}s rồi thử lại…"
                 time.sleep(pause)
                 continue
             r.raise_for_status()

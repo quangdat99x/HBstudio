@@ -13,12 +13,13 @@ import json
 import os
 import socket
 import sys
+import threading
 import time
 
 if __package__ in (None, ''):  # run as a script: make the tool folder importable
     sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from config import DONGLE_HOST, DONGLE_PASSWORD
+from config import DONGLE_HOST, DONGLE_PASSWORD, USE_DONGLE
 
 _NET_ERRORS = (OSError, http.client.HTTPException, ValueError)
 _BACK_ONLINE_TIMEOUT = 180  # boot + dial normally takes about a minute
@@ -35,9 +36,46 @@ def local_ip() -> str:
     return ip if ip.rsplit('.', 1)[0] == DONGLE_HOST.rsplit('.', 1)[0] else ''
 
 
+# A dongle out of data or signal still answers on its own LAN, so local_ip()
+# finds it, but nothing gets past it: every yt-dlp request bound to it hangs
+# until the socket timeout, retries, and the job sits at 0% with no error.
+_ONLINE_CHECK_EVERY = 60
+_PROBES = (('8.8.8.8', 443), ('1.1.1.1', 443))
+_online_lock = threading.Lock()
+_online_state = {'at': 0.0, 'ip': '', 'ok': False}
+
+
+def _reaches_internet(src: str) -> bool:
+    for addr in _PROBES:
+        try:
+            socket.create_connection(addr, timeout=4, source_address=(src, 0)).close()
+            return True
+        except OSError:
+            pass
+    return False
+
+
+def online_ip() -> str:
+    """local_ip(), but only while USE_DONGLE is on and the dongle actually
+    reaches the internet. '' means: download through the home line."""
+    if not USE_DONGLE:
+        return ''
+    ip = local_ip()
+    if not ip:
+        return ''
+    with _online_lock:
+        st = _online_state
+        if st['ip'] != ip or time.monotonic() - st['at'] > _ONLINE_CHECK_EVERY:
+            ok = _reaches_internet(ip)
+            if not ok and (st['ok'] or st['ip'] != ip):
+                print('[dongle] đang cắm nhưng không ra được internet, tải qua mạng nhà', flush=True)
+            st.update(at=time.monotonic(), ip=ip, ok=ok)
+        return ip if st['ok'] else ''
+
+
 def available() -> bool:
-    """Plugged in and allowed to reboot it."""
-    return bool(DONGLE_PASSWORD) and bool(local_ip())
+    """Turned on, plugged in and allowed to reboot it."""
+    return USE_DONGLE and bool(DONGLE_PASSWORD) and bool(local_ip())
 
 
 def public_ip(source_ip: str = '') -> str:
@@ -134,6 +172,8 @@ def reset_ip(log=print) -> bool:
         log(f'[dongle] sau {_BACK_ONLINE_TIMEOUT} giây dongle vẫn chưa online lại')
         return False
     log(f'[dongle] online lại với IP {new_ip}')
+    with _online_lock:
+        _online_state['at'] = 0.0  # re-check on the next job instead of trusting the old result
     return new_ip != old_ip
 
 
@@ -142,7 +182,9 @@ def _main():
     print(f'Dongle ({DONGLE_HOST}):', f'đang cắm, IP máy {ip}' if ip else 'không thấy')
     if not ip:
         return
+    print('USE_DONGLE:', 'bật' if USE_DONGLE else 'tắt (tool luôn tải qua mạng nhà)')
     print('Firmware HiMI 4G UFI:', 'đúng' if is_dongle() else 'KHÔNG phải')
+    print('Ra được internet:', 'có' if _reaches_internet(ip) else 'KHÔNG (tool sẽ tải qua mạng nhà)')
     print('IP public qua dongle:', public_ip(ip) or '?')
     print('DONGLE_PASSWORD:', 'đã điền' if DONGLE_PASSWORD else 'chưa điền (tool sẽ không tự reset)')
     if '--reset' in sys.argv:

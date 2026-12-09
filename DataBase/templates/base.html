@@ -25,6 +25,10 @@
     <div id="notif-bell" data-app="Hổ Báo Studio" data-peers='[{"name":"Creater Vid","port":5010}]'></div>
   </div>
 </header>
+<div id="claude-auth-banner" class="auth-banner" hidden>
+  <span>⚠ <b>Claude CLI cần đăng nhập lại</b> (<span id="claude-auth-reason"></span>). Các bước Chọn nội dung, Viết title, Hỏi kho sẽ lỗi cho tới khi đăng nhập lại.</span>
+  <button type="button" class="btn btn-small btn-primary" onclick="claudeLogin(this)">Đăng nhập lại Claude</button>
+</div>
 <main>
 {% block content %}{% endblock %}
 </main>

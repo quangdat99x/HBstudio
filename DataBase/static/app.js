@@ -116,6 +116,33 @@ async function openFolder(path) { const r = await api('/api/open-folder', { path
     document.getElementById('header-stats').textContent = `${s.episodes} tập · ${s.highlights} highlight · ${s.hooks} hook · ${s.zoomed} đã zoom · ${s.with_analysis} có phân tích`; } catch (e) {}
 })();
 
+// Search volume of core keywords (studio/kw_volume.py): price it, confirm, start, poll, reload
+async function measureKw(body) {
+  const est = await api('/api/keywords/measure', Object.assign({ dry: true }, body));
+  if (est.error) return toast(String(est.error).includes('404') ? 'Studio chưa nạp tính năng này: bấm Stop rồi Start Hổ Báo Studio trong Tool Manager' : est.error);
+  if (est.need_key) return toast('Chưa có API key vidIQ: dán key ở Cài đặt → Lượng tìm kiếm keyword');
+  if (!est.n) return toast('Mọi keyword đã có số rồi');
+  const ask = est.source === 'vidiq'
+    ? 'Đo ' + est.n + ' keyword bằng vidIQ, tốn khoảng ' + est.credits + ' credit vidIQ?'
+    : 'Đo ' + est.n + ' keyword bằng Google Trends (miễn phí, khoảng ' + Math.max(1, Math.ceil(est.n / 4 * 14 / 60)) + ' phút)?';
+  if (!confirm(ask)) return;
+  const r = await api('/api/keywords/measure', body);
+  if (r.error && !r.running) return toast(r.error);
+  pollKw();
+}
+async function pollKw() {
+  const el = document.getElementById('kw-status');
+  document.querySelectorAll('.js-kw').forEach(b => { b.disabled = true; });
+  let r;
+  try { r = await (await fetch('/api/keywords/measure')).json(); } catch (e) { setTimeout(pollKw, 4000); return; }
+  if (r.running) { if (el) el.textContent = 'đang đo ' + r.done + '/' + r.total + ' · ' + r.message; setTimeout(pollKw, 1500); return; }
+  if (r.error) alert(r.error);
+  location.reload();
+}
+async function resumeKw() {       // a run started on another page is still going
+  try { const r = await (await fetch('/api/keywords/measure')).json(); if (r.running) pollKw(); } catch (e) {}
+}
+
 // Delete a whole episode (every show): files go to the Recycle Bin, its database rows are removed for good.
 async function deleteEpisode(id, label, after) {
   const msg = 'XÓA TẬP ' + id + (label ? ' (' + label + ')' : '') + '?\n\n' +
@@ -131,3 +158,37 @@ async function deleteEpisode(id, label, after) {
   toast('Đã xóa ' + id + ': ' + r.segments + ' đoạn, ' + (r.trashed || []).length + ' file/thư mục vào Thùng rác');
   setTimeout(after || (() => location.reload()), 1200);
 }
+
+// Claude CLI logged out: show the banner on every page, "Đăng nhập lại Claude" opens `claude auth login`
+// on this machine and the page polls until the login is back.
+function showClaudeAuth(st) {
+  const b = document.getElementById('claude-auth-banner');
+  if (!b) return;
+  const out = st && !st.logged_in && !st.token && st.reason !== 'chưa cài Claude CLI';
+  b.hidden = !out;
+  const r = document.getElementById('claude-auth-reason');
+  if (r && st) r.textContent = st.reason || 'chưa đăng nhập';
+}
+async function checkClaudeAuth(force) {
+  try { const st = await (await fetch('/api/claude/auth' + (force ? '?force=1' : ''))).json(); if (!st.error) showClaudeAuth(st); return st; }
+  catch (e) { return null; }
+}
+let _claudeLoginPoll;
+async function claudeLogin(btn) {
+  if (btn) btn.disabled = true;
+  const r = await api('/api/claude/login', {});
+  if (r.error) { toast(r.error); if (btn) btn.disabled = false; return; }
+  toast(r.message || 'Đã mở cửa sổ đăng nhập Claude');
+  clearInterval(_claudeLoginPoll);
+  const until = Date.now() + 10 * 60 * 1000;
+  _claudeLoginPoll = setInterval(async () => {
+    const st = await checkClaudeAuth(true);
+    if (st && st.logged_in) {
+      clearInterval(_claudeLoginPoll);
+      if (btn) btn.disabled = false;
+      toast('Đã đăng nhập lại Claude' + (st.email ? ' · ' + st.email : ''));
+      document.querySelectorAll('[data-claude-auth]').forEach(el => { el.textContent = 'đã đăng nhập'; el.classList.remove('error'); el.classList.add('ok'); });
+    } else if (Date.now() > until) { clearInterval(_claudeLoginPoll); if (btn) btn.disabled = false; }
+  }, 4000);
+}
+document.addEventListener('DOMContentLoaded', () => checkClaudeAuth(false));

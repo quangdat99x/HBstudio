@@ -19,9 +19,12 @@ CONCURRENT_FRAGMENTS = 2           # Parallel HLS fragments (fallback only; burs
 SOCKET_TIMEOUT = 60                # Network timeout in seconds
 
 # ── 4G dongle (backup line for YouTube) ──────────────────────────────────
-# While it is plugged in, YouTube traffic goes through it. When YouTube asks
-# to "confirm you're not a bot", the tool reboots it for a new mobile IP and
-# retries, before falling back to cookies.
+# Off by default: YouTube goes through the home line even with the dongle
+# plugged in. With USE_DONGLE = True, YouTube traffic goes through the dongle
+# while it is plugged in and online, and when YouTube asks to "confirm you're
+# not a bot" the tool reboots it for a new mobile IP and retries, before
+# falling back to cookies.
+USE_DONGLE = False
 DONGLE_HOST = '192.168.100.1'      # Admin address of the "HiMI 4G UFI" dongle
 DONGLE_PASSWORD = ''               # Its admin password; empty = never reboot it
 DONGLE_RESET_EVERY = 600           # At most one reboot per 10 minutes

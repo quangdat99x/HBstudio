@@ -36,23 +36,23 @@
     },
     {
       "name": "creater-vid-ui",
-      "runtimeExecutable": "C:\\Tool\\Creater Vid\\.venv\\Scripts\\python.exe",
+      "runtimeExecutable": "Creater Vid/.venv/Scripts/python.exe",
       "runtimeArgs": [
         "-X",
         "utf8",
         "-c",
-        "import os, runpy; os.chdir(r'C:\\Tool\\Creater Vid'); os.environ.update(PORT='5012', CREATER_NO_WORKER='1', CREATER_NO_NEWS='1'); import sys; sys.path.insert(0, os.getcwd()); runpy.run_path('app.py', run_name='__main__')"
+        "import os, runpy; os.chdir('Creater Vid'); os.environ.update(PORT='5012', CREATER_NO_WORKER='1', CREATER_NO_NEWS='1'); import sys; sys.path.insert(0, os.getcwd()); runpy.run_path('app.py', run_name='__main__')"
       ],
       "port": 5012
     },
     {
       "name": "jre-studio-ui",
-      "runtimeExecutable": "C:\\Tool\\DataBase\\.venv\\Scripts\\python.exe",
+      "runtimeExecutable": "DataBase/.venv/Scripts/python.exe",
       "runtimeArgs": [
         "-X",
         "utf8",
         "-c",
-        "import os, runpy; os.chdir(r'C:\\Tool\\DataBase'); os.environ.update(PORT='5014', STUDIO_NO_WORKER='1'); import sys; sys.path.insert(0, os.getcwd()); runpy.run_path('app.py', run_name='__main__')"
+        "import os, runpy; os.chdir('DataBase'); os.environ.update(PORT='5014', STUDIO_NO_WORKER='1'); import sys; sys.path.insert(0, os.getcwd()); runpy.run_path('app.py', run_name='__main__')"
       ],
       "port": 5014
     }

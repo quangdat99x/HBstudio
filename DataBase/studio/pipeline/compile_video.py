@@ -10,6 +10,9 @@ The scan reads tier 1 first and widens tier by tier; the arc puts tier 1 right a
               of the closest keyword it matches. Claude reads the windows tier by tier (in batches, no tools) and returns
               self-contained passages, each with its own tier read from the content; the scan stops widening once the
               pool is compile_pool_factor × the requested length.
+   SHOW BALANCE: every main show the job reads is an equal source (only role=support shows are supplementary), and
+   no show may take more than compile_max_show_share % of the clip time. Inside each tier the windows of a show above
+   that share are read one tier later (after the balanced windows of the next tier), only while the pool is still short.
 3. arrange  : Claude builds the arc. The seed is clip 1, then tier 1, tier 2, tier 3 clips (escalating inside each
               tier), total length ≈ the duration the user asked for (30, 60, 90 min...). It writes the narration in English as
               ElevenLabs v3 prompts (audio tags): an intro after the seed clip, one bridge between every pair of
@@ -32,7 +35,7 @@ import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
-from .. import config, db, paths, podcasts
+from .. import config, db, eleven, highlight_usage, paths, podcasts
 from ..util import ffprobe_duration, media_ok, now_iso, sec_to_hms, slugify, write_json
 from . import claude_runner, topic_scan
 
@@ -186,7 +189,26 @@ def out_dir(job: dict) -> Path:
 
 # ---------------------------------------------------------------- reads for the UI
 def get_job(job_id: int) -> dict | None:
-    return db.row("SELECT * FROM compile_jobs WHERE id=?", (job_id,))
+    j = db.row("SELECT * FROM compile_jobs WHERE id=?", (job_id,))
+    if j:
+        j["resume_stage"] = resume_stage(j)
+    return j
+
+
+def resume_stage(j: dict) -> str | None:
+    """Step ▶ Chạy tiếp starts from: failed_stage, or for a job that failed before that column existed, read from
+    its status and error. None = nothing to resume (running, or finished without error)."""
+    if j.get("status") in ("queued", "topic", "scanning", "arranging", "building"):
+        return None
+    if j.get("failed_stage"):
+        return j["failed_stage"]
+    if not j.get("error"):
+        return None
+    if str(j["error"]).startswith("dựng lỗi"):
+        return "build"
+    if j.get("status") == "review":
+        return "arrange"
+    return "scan" if j.get("keywords") else "topic"
 
 
 def _src(r: dict) -> None:
@@ -239,6 +261,7 @@ def list_jobs(limit: int = 40) -> list[dict]:
                    "ORDER BY j.id DESC LIMIT ?", (limit,))
     for j in jobs:
         j["totals"] = totals(j)
+        j["resume_stage"] = resume_stage(j)
     return jobs
 
 
@@ -297,6 +320,31 @@ def _start(job_id: int, target, *args) -> dict:
     _threads[job_id] = t
     t.start()
     return {"ok": True}
+
+
+STAGES = {"topic": "xác định chủ đề", "scan": "quét transcript", "arrange": "dựng mạch", "build": "dựng video"}
+
+
+def resume(job_id: int) -> dict:
+    """▶ Chạy tiếp: start again from the step that failed or was stopped (failed_stage). Every step keeps what it
+    already finished: scan batches already read are reused, narration mp3 / zoomed clips / cut parts on disk too."""
+    job = get_job(job_id)
+    if not job:
+        return {"error": "không có video này"}
+    if busy(job_id):
+        return {"error": "video này đang chạy"}
+    stage = job.get("resume_stage")
+    if not stage:
+        return {"error": "video này không có bước nào dừng giữa chừng"}
+    if stage == "build":
+        res = build(job_id)
+    elif stage == "arrange" and db.scalar("SELECT COUNT(*) FROM compile_candidates WHERE job_id=?", (job_id,)):
+        res = _start(job_id, _run_arrange_only, "")
+    else:                       # topic, scan (or arrange without candidates): topic is skipped when it was done
+        res = _start(job_id, _run_plan, False, True)
+    if res.get("ok"):
+        res["message"] = f"chạy tiếp từ bước {STAGES.get(stage, stage)}"
+    return res
 
 
 def stop(job_id: int) -> dict:
@@ -404,20 +452,48 @@ def _topic_prompt(s: dict, note: str) -> str:
 
 
 # ---------------------------------------------------------------- step 2: scan every transcript
+def _source_shows(job: dict, s: dict) -> tuple[list[str], list[str]]:
+    """(main shows, support shows) the job reads. Main shows are equal sources whatever show the seed is from."""
+    srcs = sources(job, s)
+    support = [p for p in srcs if podcasts.is_support(podcasts.get(p))]
+    return [p for p in srcs if p not in support], support
+
+
+def max_show_share() -> float:
+    """Largest part of the clip time one show may take (0.5 = 50 %); 0 = no limit."""
+    v = db.setting_float("compile_max_show_share")
+    return min(1.0, v / 100) if 0 < v < 100 else 0.0
+
+
+def _show_of(episode_ids) -> dict[str, str]:
+    ids = sorted(set(episode_ids))
+    if not ids:
+        return {}
+    return {r["id"]: r["podcast_id"] or "?" for r in
+            db.rows("SELECT id, podcast_id FROM episodes WHERE id IN (%s)" % ",".join("?" * len(ids)), ids)}
+
+
 def _support_lines(job: dict, s: dict) -> list[str]:
-    """How the clips of other podcasts fit in, when the job reads more than the seed's own show."""
-    extra = [p for p in sources(job, s) if p != _prof(s)["id"]]
-    if not extra:
+    """Where the windows come from, when the job reads more than one show."""
+    main, support = _source_shows(job, s)
+    if len(main) + len(support) <= 1:
         return []
-    return [f"NGUỒN: {_prof(s)['name']} là show chính; ngoài ra có podcast bổ trợ ({podcasts.show_names(extra)}). "
-            "Thuộc tính show của mỗi vùng/đoạn cho biết nguồn. Đoạn từ podcast bổ trợ dùng để BỔ TRỢ cho show chính: "
-            "chuyên gia khác xác nhận, bằng chứng, chi tiết mà show chính chưa có, hoặc phản biện. Chọn chúng khi chúng "
-            "thêm được điều gì đó, không chọn đoạn chỉ lặp lại ý đã có ở show chính."]
+    out = []
+    if len(main) > 1:
+        out.append(f"NGUỒN NGANG HÀNG: {podcasts.show_names(main)}. Các show này bình đẳng như nhau, show của đoạn mở "
+                   "đầu KHÔNG được ưu tiên: chọn đoạn theo nội dung, mỗi show một góc nhìn, một khách, một câu chuyện "
+                   "riêng. Thuộc tính show của mỗi vùng cho biết nguồn.")
+    if support:
+        out.append(f"PODCAST BỔ TRỢ: {podcasts.show_names(support)}. Đoạn từ đây dùng để BỔ TRỢ: chuyên gia khác xác "
+                   "nhận, bằng chứng, chi tiết mà các show chính chưa có, hoặc phản biện. Chọn khi nó thêm được điều gì "
+                   "đó, không chọn đoạn chỉ lặp lại ý đã có.")
+    return out
 
 
 def _scan_prompt(job: dict, s: dict, batch: list[dict]) -> str:
     return "\n".join([
-        f"Bạn đang tìm nguyên liệu cho một video TỔNG HỢP podcast {_prof(s)['name']}, chủ đề «{job['topic_en']}».",
+        f"Bạn đang tìm nguyên liệu cho một video TỔNG HỢP podcast ({podcasts.show_names(_source_shows(job, s)[0])}), "
+        f"chủ đề «{job['topic_en']}».",
         *_support_lines(job, s),
         f"Mạch của video: {job.get('angle_vi') or ''}",
         f"Video mở đầu bằng đoạn: «{s['title']}» ({s['episode_id']}, khách {s.get('guest') or '?'}): "
@@ -440,7 +516,7 @@ def _scan_prompt(job: dict, s: dict, batch: list[dict]) -> str:
         "- ends_en: đoạn kết ở ý gì / câu hỏi gì, 1 câu tiếng Anh ngắn.",
         "",
         "Trả về DUY NHẤT một khối ```json chứa mảng (mảng rỗng [] nếu không có đoạn nào):",
-        '[{"episode_id":"' + _prof(s)["id"] + '-123","start":"01:02:03","end":"01:09:40","score":8,"tier":1,'
+        '[{"episode_id":"<mã tập đúng như trong vùng, vd ' + _prof(s)["id"] + '-123>","start":"01:02:03","end":"01:09:40","score":8,"tier":1,'
         '"title":"English YouTube-style title","summary_vi":"1-2 câu tóm tắt tiếng Việt",'
         '"point_en":"...","ends_en":"..."}]',
         "",
@@ -462,6 +538,34 @@ def _trim_windows(wins: list[dict], max_tokens: int) -> tuple[list[dict], int]:
             keep.add(i)
             used += sizes[i]
     return [w for i, w in enumerate(wins) if i in keep], len(wins) - len(keep)
+
+
+def _balance(wins: list[dict], share: float) -> tuple[list[dict], list[dict]]:
+    """(read first, read only if the pool is still short): a show whose windows are more than `share` of the tokens
+    keeps its densest windows (keyword hits per token) up to that share; the rest goes to the second list."""
+    if not share or not wins:
+        return wins, []
+    shows = _show_of(w["episode_id"] for w in wins)
+    size = {id(w): topic_scan.window_tokens(w) for w in wins}
+    by_show: dict[str, list[dict]] = {}
+    for w in wins:
+        by_show.setdefault(shows.get(w["episode_id"], "?"), []).append(w)
+    if len(by_show) < 2:
+        return wins, []
+    tot = {k: sum(size[id(w)] for w in v) for k, v in by_show.items()}
+    later = set()
+    for show, ws in by_show.items():
+        others = sum(t for k, t in tot.items() if k != show)
+        cap = others * share / (1 - share) if share < 1 else float("inf")
+        if tot[show] <= cap:
+            continue
+        used = 0
+        for w in sorted(ws, key=lambda w: -(w["hits"] / max(1, size[id(w)]))):
+            if used + size[id(w)] <= cap or not used:
+                used += size[id(w)]
+            else:
+                later.add(id(w))
+    return [w for w in wins if id(w) not in later], [w for w in wins if id(w) in later]
 
 
 def _windows(job: dict, s: dict) -> list[dict]:
@@ -540,7 +644,13 @@ def _scan(job: dict, s: dict, runs: list) -> dict:
     wins = _windows(job, s)
     if not wins:
         raise RuntimeError("không dòng transcript nào khớp từ khoá (sửa từ khoá rồi bấm Quét lại)")
-    stages = sorted({w["kw_tier"] for w in wins})
+    share = max_show_share()
+    stages = []                           # (tier, part): part 1 = balanced windows, part 2 = a show's over-share ones
+    for t in sorted({w["kw_tier"] for w in wins}):
+        first, later = _balance([w for w in wins if w["kw_tier"] == t], share)
+        stages += [(t, 1, first)] + ([(t, 2, later)] if later else [])
+    # a show's over-share windows go one tier down: tier 1 balanced, tier 2 balanced, tier 1 over-share, tier 3 ...
+    stages.sort(key=lambda st: (st[0] + (1 if st[1] == 2 else 0), st[1]))
     budget = db.setting_int("compile_max_scan_tokens") or 600_000
     factor = db.setting_float("compile_pool_factor")
     need = int(job["target_min"]) * 60 * factor if factor > 0 else float("inf")
@@ -591,25 +701,30 @@ def _scan(job: dict, s: dict, runs: list) -> dict:
             x["tier"] = _tier(x.get("tier"), default_tier)
         return out, note, ""
 
-    for k, tier in enumerate(stages):
+    later_skipped = 0
+    for k, (tier, part, tier_wins) in enumerate(stages):
         _check_stop(job_id)
         pool = _pool_sec(picked)
         if tiers_read and pool >= need:
-            tiers_skipped, skip_reason = stages[k:], "enough"
+            later_skipped += sum(len(st[2]) for st in stages[k:] if st[1] == 2)
+            tiers_skipped, skip_reason = sorted({st[0] for st in stages[k:]} - set(tiers_read)), "enough"
             break
-        sw, d = _trim_windows([w for w in wins if w["kw_tier"] == tier], budget - used)
+        sw, d = _trim_windows(tier_wins, budget - used)
         dropped += d
         if not sw:
-            tiers_skipped, skip_reason = stages[k:], "budget"
+            tiers_skipped, skip_reason = sorted({st[0] for st in stages[k:]} - set(tiers_read)), "budget"
             break
         batches = topic_scan._batches(sw)
         used += topic_scan.scan_tokens(sw)
         read_wins += sw
-        tiers_read.append(tier)
+        if tier not in tiers_read:
+            tiers_read.append(tier)
         _set(job_id, n_windows=len(read_wins), n_episodes=len({w["episode_id"] for w in read_wins}), est_tokens=used)
         workers = max(1, min(len(batches), db.setting_int("compile_scan_parallel") or 1))
-        label = (f"tầng {tier}/{max(stages)} ({TIERS[tier]}"
+        label = (f"tầng {tier}/{max(st[0] for st in stages)} ({TIERS[tier]}"
                  + (f" «{core_keyword(job, s)}»" if tier == 1 and core_keyword(job, s) else "") + ")") if tier else "từ khoá"
+        if part == 2:
+            label += f", phần vượt {round(share * 100)}% của một show"
         info = (f"{len(sw)} vùng, ~{topic_scan.scan_tokens(sw) // 1000}k token, {workers} lô song song"
                 + (f", bỏ {d} vùng ít khớp vì vượt ngân sách" if d else "")
                 + (f" · kho đang có {round(pool / 60)} phút" if tiers_read[:-1] else ""))
@@ -618,7 +733,8 @@ def _scan(job: dict, s: dict, runs: list) -> dict:
         _progress(job_id, f"Claude đọc {label}: xong 0/{len(batches)} lô ({info})")
         default_tier = tier or 2
         with ThreadPoolExecutor(max_workers=workers, thread_name_prefix=f"compile-scan-{job_id}") as pool_ex:
-            futs = {pool_ex.submit(read, i, b, f"scan_t{tier}_{i}" if tier else f"scan_{i}", default_tier): i
+            futs = {pool_ex.submit(read, i, b, (f"scan_t{tier}_{i}" if tier else f"scan_{i}") + ("_x" if part == 2 else ""),
+                                   default_tier): i
                     for i, b in enumerate(batches, 1)}
             try:
                 for fut in as_completed(futs):
@@ -661,7 +777,7 @@ def _scan(job: dict, s: dict, runs: list) -> dict:
     return {"candidates": n, "found": len(picked), "missing_eps": missing_eps, "windows": len(read_wins),
             "episodes": {w["episode_id"] for w in read_wins}, "notes": notes,
             "tiers_read": tiers_read, "tiers_skipped": tiers_skipped,
-            "skip_reason": skip_reason, "dropped": dropped, "failed": failed}
+            "skip_reason": skip_reason, "dropped": dropped, "failed": failed, "later_skipped": later_skipped}
 
 
 def _pool_sec(picked: list[dict]) -> float:
@@ -711,6 +827,31 @@ def _arrange_prompt(job: dict, s: dict, cands: list[dict], feedback: str) -> str
         ])
     core = core_keyword(job, s)
     counts = {t: v for t, v in tier_counts(cands).items() if t}
+    main, support = _source_shows(job, s)
+    share = max_show_share()
+    per_show: dict[str, dict] = {}
+    for c in cands:
+        v = per_show.setdefault(podcasts.get(c.get("podcast_id"))["name"] if podcasts.get(c.get("podcast_id"))
+                                else (c.get("podcast_id") or "?"), {"n": 0, "sec": 0})
+        v["n"] += 1
+        v["sec"] += c["dur"]
+    show_rules = []
+    if len(per_show) > 1 or support:
+        show_rules = [
+            "NGUỒN VÀ CÂN BẰNG SHOW:",
+            f"- Show chính ngang hàng: {podcasts.show_names(main)}. Show của đoạn mở đầu ({_prof(s)['name']}) KHÔNG phải "
+            "xương sống: mạch đi theo câu hỏi, các show đóng góp như nhau, mỗi show một góc nhìn / khách / câu chuyện.",
+            "- Kho theo show: " + "; ".join(f"{k} {v['n']} đoạn, {v['sec'] // 60} phút" for k, v in
+                                          sorted(per_show.items(), key=lambda kv: -kv[1]["sec"])) + ".",
+            *([f"- TRẦN MỖI SHOW (luật cứng, đứng trên luật 'lấy hết tier 1'): không show nào quá {round(share * 100)}% "
+               f"tổng thời lượng clip (tính cả seed, ≈ {round(share * target)} giây). Show đã chạm trần thì thay clip "
+               "tiếp theo của nó bằng clip cùng tier hoặc tier kế tiếp của show khác (dọc mạch tier vẫn không giảm). "
+               "Chỉ được vượt khi các show khác hết đoạn đúng chủ đề; khi đó ghi rõ lý do trong note_vi."] if share else []),
+            *(["- Clip của podcast bổ trợ: đặt ngay sau clip mà nó xác nhận, đào sâu hoặc phản biện."] if support else []),
+            "- Bridge sang clip của show/podcast khác phải nói rõ đó là cuộc trò chuyện khác (tên show, người nói nếu có "
+            "trong dữ liệu), không để người xem tưởng vẫn cùng một cuộc trò chuyện.",
+            "",
+        ]
     tier_rules = [
         f"THỨ TỰ ƯU TIÊN THEO TẦNG (luật cứng, đứng trên mọi luật xếp bên dưới) · keyword hạt nhân: «{core or s['title']}»",
         "- Mỗi ứng viên có tier: 1 = nói đúng keyword hạt nhân, 2 = chủ đề gần, 3 = mở rộng ra chủ đề lân cận. Kho: "
@@ -730,7 +871,7 @@ def _arrange_prompt(job: dict, s: dict, cands: list[dict], feedback: str) -> str
         "",
     ] if counts else []
     return "\n".join([
-        f"Bạn là biên tập viên kênh YouTube {_prof(s)['channel']} (tổng hợp podcast {_prof(s)['name']}). Dựng một tập TỔNG HỢP chủ đề «{job['topic_en']}» "
+        f"Bạn là biên tập viên kênh YouTube {_prof(s)['channel']} (tổng hợp podcast). Dựng một tập TỔNG HỢP chủ đề «{job['topic_en']}» "
         f"dài khoảng {job['target_min']} phút.",
         f"Mạch lớn: {job.get('angle_vi') or ''}",
         f"Ghi chú của người dùng: {job['note']}" if job.get("note") else "",
@@ -743,18 +884,15 @@ def _arrange_prompt(job: dict, s: dict, cands: list[dict], feedback: str) -> str
         "4. OUTRO sau clip cuối: 20-40 từ, khép lại câu hỏi lớn, mời bình luận/đăng ký nhẹ nhàng (không sến).",
         "",
         *tier_rules,
+        *show_rules,
         "CHỌN VÀ XẾP CLIP:",
         f"- Tổng thời lượng clip (cả seed) ≈ {target - 60 - 15 * 8} đến {target} giây: cộng dur_sec cho khớp. Kho ứng viên "
         f"có {len(cands)} đoạn, tổng {pool_sec // 60} phút" + (" — KHÔNG đủ cho thời lượng yêu cầu: dùng hết đoạn đáng "
                                                                    "dùng và báo trong note_vi." if pool_sec + seed_dur < target * 0.8 else "."),
         "- Xếp thành dòng leo thang theo câu hỏi" + (" (bên trong mỗi tier)" if counts else "") + ", KHÔNG xếp theo điểm: Setup (bối cảnh) → Deepening (đào sâu, lật điều "
         "tưởng hiển nhiên) → Twist/doubt (nghi vấn, góc nhìn ngược) → Revelation/payoff (clip chốt có câu nặng nhất).",
-        *([f"- Podcast bổ trợ (show khác {_prof(s)['name']}): chỉ là phần BỔ TRỢ, {_prof(s)['name']} vẫn là xương sống "
-            "(khoảng 60% thời lượng clip trở lên nếu đủ nguyên liệu). Đặt clip bổ trợ ngay sau clip của show chính mà nó "
-            "xác nhận, đào sâu hoặc phản biện. Bridge sang clip bổ trợ phải nói rõ đây là nguồn khác (tên podcast/người "
-            "nói nếu có trong dữ liệu), không để người xem tưởng vẫn cùng một cuộc trò chuyện."]
-          if [p for p in sources(job, s) if p != _prof(s)["id"]] else []),
-        f"- {_prof(s)['host']} là trục nối xuyên các tập: clip kết ở một câu hỏi thì nối sang clip ở tập khác đang trả lời nó.",
+        "- Câu hỏi lớn là trục nối xuyên các tập và các show: clip kết ở một câu hỏi thì nối sang clip ở tập/show khác "
+        "đang trả lời nó.",
         "- Dialectic: hai khách trái quan điểm về cùng một điểm thì đặt cạnh nhau.",
         "- Nhịp: không dồn các clip cường độ cao liền nhau; tránh hai clip liền kề cùng một tập nếu có lựa chọn khác.",
         "- Chống trùng ý: hai clip cùng một luận điểm thì giữ clip mạnh hơn.",
@@ -764,7 +902,7 @@ def _arrange_prompt(job: dict, s: dict, cands: list[dict], feedback: str) -> str
         "- Audio tag đặt ngay trước câu nó chi phối, tối đa 2-3 tag mỗi đoạn. Dùng: [curious] [whispers] [sighs] "
         "[exhales] [excited] [sarcastic] [laughs] [grave] [tense] [hushed] [ominous] [low, measured pace]. Giữ tính cách "
         "giọng nhất quán cả tập.",
-        f"- Bridge: voice hoá đúng lý do bạn đặt hai clip cạnh nhau (trục {_prof(s)['host']} / dialectic / leo thang). KHÔNG tóm tắt lại "
+        f"- Bridge: voice hoá đúng lý do bạn đặt hai clip cạnh nhau (trục câu hỏi / dialectic / leo thang). KHÔNG tóm tắt lại "
         "clip vừa xong, KHÔNG nói trước câu đắt của clip sau, chỉ mở đường. Có thể nêu tên khách sắp nói.",
         "- Chỉ dùng dữ kiện có trong title/point/ends/opens_with/closes_with: tuyệt đối không bịa sự kiện, con số, tên.",
         "",
@@ -827,9 +965,26 @@ def _arrange(job: dict, s: dict, runs: list, feedback: str = "") -> None:
                        None if last else (a.get("bridge_out_v3") or None),
                        cd["source_kind"], cd["source_path"], cd["source_offset"]))
     title = str(data.get("title_en") or "")[:200]
-    warn = _tier_warnings([cd for cd, _ in rows], title, core_keyword(job, s))
+    warn = _tier_warnings([cd for cd, _ in rows], title, core_keyword(job, s)) + _share_warnings(s, [cd for cd, _ in rows])
     _set(job_id, title_en=title, intro_text=data.get("intro_v3") or "", outro_text=data.get("outro_v3") or "",
          arc_note=" · ".join(x for x in [data.get("note_vi") or "", *warn] if x))
+
+
+def _share_warnings(s: dict, clips: list[dict]) -> list[str]:
+    """⚠ when one show takes more of the clip time than compile_max_show_share (seed included)."""
+    share = max_show_share()
+    if not share:
+        return []
+    sec: dict[str, float] = {}
+    seed_show = podcasts.for_episode(s["episode_id"])["id"]
+    sec[seed_show] = s["end_sec"] - s["start_sec"]
+    for c in clips:
+        k = c.get("podcast_id") or "?"
+        sec[k] = sec.get(k, 0) + c["dur"]
+    total = sum(sec.values()) or 1
+    return [f"⚠ {podcasts.show_names([k]) if podcasts.get(k) else k} chiếm {round(100 * v / total)}% thời lượng clip "
+            f"(trần {round(share * 100)}%): bỏ bớt clip của show này hoặc thêm clip show khác ở Ứng viên chưa dùng"
+            for k, v in sec.items() if v / total > share + 0.05]
 
 
 def _tier_warnings(clips: list[dict], title: str, core: str) -> list[str]:
@@ -848,12 +1003,14 @@ def _tier_warnings(clips: list[dict], title: str, core: str) -> list[str]:
 
 
 # ---------------------------------------------------------------- runners
-def _run_plan(job_id: int, keep_keywords: bool = False) -> None:
+def _run_plan(job_id: int, keep_keywords: bool = False, resume: bool = False) -> None:
     runs: list = []
+    stage = "topic"
     try:
+        _set(job_id, error=None, failed_stage=None)
         job = get_job(job_id)
         s = _seed(job)
-        if not (keep_keywords and job.get("keywords")):
+        if not ((keep_keywords or resume) and job.get("keywords")):
             _set(job_id, status="topic")
             _progress(job_id, "Claude đọc đoạn bạn chọn để xác định chủ đề và từ khoá")
             data = _parse_obj(_claude(job_id, _topic_prompt(s, job.get("note") or ""), "topic",
@@ -871,6 +1028,7 @@ def _run_plan(job_id: int, keep_keywords: bool = False) -> None:
                  angle_vi=data.get("angle_vi"), core_keyword=core or None)
             _save_tiers(job_id, tiers)
         _check_stop(job_id)
+        stage = "scan"
         _set(job_id, status="scanning")
         res = _scan(get_job(job_id), s, runs)
         if not res["candidates"] and not res["found"] and not keep_keywords:
@@ -891,6 +1049,7 @@ def _run_plan(job_id: int, keep_keywords: bool = False) -> None:
         if not n:
             raise RuntimeError(_no_candidates(res))
         _check_stop(job_id)
+        stage = "arrange"
         _set(job_id, status="arranging")
         _arrange(get_job(job_id), s, runs)
         _add_usage(job_id, runs)
@@ -901,6 +1060,8 @@ def _run_plan(job_id: int, keep_keywords: bool = False) -> None:
                     "budget": f"hết ngân sách token quét, chưa đọc tầng {skipped}: tăng 'Ngân sách token quét' nếu "
                               "cần thêm nội dung mở rộng"}.get(res.get("skip_reason")) if skipped else "")
             scanned = "đã quét tầng " + ", ".join(map(str, res["tiers_read"])) + (f" ({why})" if why else "") + " · "
+        if res.get("later_skipped"):
+            scanned += f"không cần đọc {res['later_skipped']} vùng vượt trần show · "
         if res.get("failed"):
             scanned += f"bỏ qua {len(res['failed'])} lô lỗi ({'; '.join(res['failed'])[:300]}) · "
         _set(job_id, status="review", error=None, progress_msg=f"mạch đã sẵn sàng · {scanned}{n} ứng viên · "
@@ -910,8 +1071,8 @@ def _run_plan(job_id: int, keep_keywords: bool = False) -> None:
         log.exception("compile %s plan failed", job_id)
         if runs:
             _add_usage(job_id, runs)
-        _set(job_id, status="failed", error=str(e)[:1000])
-        _note(job_id, "error", "Video tổng hợp lỗi", str(e))
+        _set(job_id, status="failed", error=str(e)[:1000], failed_stage=stage)
+        _note(job_id, "error", "Video tổng hợp lỗi", str(e) + " · sửa xong bấm ▶ Chạy tiếp")
     finally:
         _stop.discard(job_id)
 
@@ -919,7 +1080,7 @@ def _run_plan(job_id: int, keep_keywords: bool = False) -> None:
 def _run_arrange_only(job_id: int, feedback: str) -> None:
     runs: list = []
     try:
-        _set(job_id, status="arranging")
+        _set(job_id, status="arranging", error=None, failed_stage=None)
         job = get_job(job_id)
         _arrange(job, _seed(job), runs, feedback)
         _add_usage(job_id, runs)
@@ -928,8 +1089,10 @@ def _run_arrange_only(job_id: int, feedback: str) -> None:
         _note(job_id, "review", "Đã dựng lại mạch, cần duyệt", "xem lại rồi bấm Dựng video")
     except Exception as e:  # noqa: BLE001
         log.exception("compile %s arrange failed", job_id)
-        _set(job_id, status="review" if items(job_id) else "failed", error=str(e)[:1000])
-        _note(job_id, "error", "Dựng lại mạch lỗi", str(e))
+        if runs:
+            _add_usage(job_id, runs)
+        _set(job_id, status="review" if items(job_id) else "failed", error=str(e)[:1000], failed_stage="arrange")
+        _note(job_id, "error", "Dựng lại mạch lỗi", str(e) + " · sửa xong bấm ▶ Chạy tiếp")
     finally:
         _stop.discard(job_id)
 
@@ -982,6 +1145,90 @@ def add_candidate(job_id: int, cand_id: int) -> dict:
                    cd["summary_vi"], "bạn thêm tay (viết bridge nối vào, hoặc bấm Dựng lại mạch)", None,
                    cd["source_kind"], cd["source_path"], cd["source_offset"]))
     return {"ok": True}
+
+
+def _overlap_in_arc(job_id: int, episode_id: str, start: float, end: float, skip_item: int) -> dict | None:
+    for i in db.rows("SELECT id, ord, title, start_sec, end_sec FROM compile_items WHERE job_id=? AND episode_id=? "
+                     "AND included=1 AND id!=?", (job_id, episode_id, skip_item)):
+        if highlight_usage.overlaps(start, end, i["start_sec"], i["end_sec"]):
+            return i
+    return None
+
+
+def replace_item(job_id: int, item_id: int, cand_id: int = 0, segment_id: int = 0) -> dict:
+    """THAY THẾ: put another passage in the place of one clip of the arc: same position, same role, the narration
+    around it is kept (the user edits it). The new passage is a candidate of this job (cand_id) or a highlight of the
+    library (segment_id, added to the candidates of the job so it can be swapped back later). The old passage goes
+    back to the unused candidates."""
+    if busy(job_id):
+        return {"error": "video đang chạy: chờ xong rồi thay"}
+    it = db.row("SELECT * FROM compile_items WHERE id=? AND job_id=?", (item_id, job_id))
+    if not it:
+        return {"error": "không có clip này trong mạch"}
+    if it["kind"] == "seed":
+        return {"error": "đoạn mở đầu là đoạn bạn chọn để tạo video: muốn đổi thì tạo video mới từ đoạn khác"}
+    if cand_id:
+        cd = db.row("SELECT * FROM compile_candidates WHERE id=? AND job_id=?", (cand_id, job_id))
+        if not cd:
+            return {"error": "không có ứng viên này"}
+    elif segment_id:
+        sg = db.row("SELECT * FROM segments WHERE id=?", (segment_id,))
+        if not sg or sg["start_sec"] is None or sg["end_sec"] is None:
+            return {"error": "không có đoạn highlight này (hoặc đoạn không có mốc thời gian)"}
+        cd = None
+    else:
+        return {"error": "chưa chọn đoạn thay thế"}
+    ep, st, en = (cd or sg)["episode_id"], float((cd or sg)["start_sec"]), float((cd or sg)["end_sec"])
+    if en - st < 5:
+        return {"error": "đoạn quá ngắn"}
+    dup = _overlap_in_arc(job_id, ep, st, en, item_id)
+    if dup:
+        return {"error": f"đoạn này trùng clip {dup['ord']} đã có trong mạch ({dup['title']})"}
+    src = topic_scan.resolve_source(ep, st, en)
+    if src["kind"] == "missing":
+        return {"error": "video gốc của đoạn này đã xoá và không còn clip nào chứa nó"}
+    with db.tx() as c:
+        if cd is None:                  # a library highlight becomes a candidate of this job
+            new_cand = c.execute("INSERT INTO compile_candidates(job_id, episode_id, start_sec, end_sec, title, summary_vi, "
+                                 "point_en, ends_en, score, source_kind, source_path, source_offset, tier) "
+                                 "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                                 (job_id, ep, st, en, sg["title"], sg["summary_vi"], sg["summary_en"], None,
+                                  sg["final_score"], src["kind"], src["path"], src["offset"], None)).lastrowid
+            title, summary = sg["title"], sg["summary_vi"]
+        else:
+            new_cand, title, summary = cd["id"], cd["title"], cd["summary_vi"]
+        c.execute("UPDATE compile_items SET cand_id=?, episode_id=?, start_sec=?, end_sec=?, title=?, summary_vi=?, why_vi=?, "
+                  "included=1, source_kind=?, source_path=?, source_offset=? WHERE id=? AND job_id=?",
+                  (new_cand, ep, st, en, title, summary,
+                   f"thay thế tay cho «{(it['title'] or '')[:120]}» (sửa lời dẫn trước/sau cho khớp đoạn mới)",
+                   src["kind"], src["path"], src["offset"], item_id, job_id))
+    _set(job_id, error=None)
+    return {"ok": True, "message": "Đã thay đoạn. Sửa lời dẫn trước/sau cho khớp rồi bấm Dựng lại video: "
+                                   "số lần dùng chỉ cộng khi video dựng xong."}
+
+
+def library_choices(job_id: int, q: str, limit: int = 40) -> list[dict]:
+    """Highlights of the library for the THAY THẾ dialog: text search (default: the core keyword of the job)."""
+    from .. import search
+    rows = search.search(q, kind="highlight", limit=limit) if q.strip() else []
+    if not rows:
+        return []
+    ids = [r["id"] for r in rows]
+    secs = {r["id"]: r for r in db.rows(f"SELECT id, start_sec, end_sec FROM segments WHERE id IN ({','.join('?' * len(ids))})", ids)}
+    in_arc = db.rows("SELECT episode_id, start_sec, end_sec FROM compile_items WHERE job_id=? AND included=1", (job_id,))
+    out = []
+    for r in rows:
+        s = secs.get(r["id"]) or {}
+        if s.get("start_sec") is None or s.get("end_sec") is None:
+            continue
+        out.append({"id": r["id"], "episode_id": r["episode_id"], "guest": r.get("guest") or "", "title": r.get("title") or "",
+                    "summary_vi": r.get("summary_vi") or "", "start_sec": s["start_sec"], "end_sec": s["end_sec"],
+                    "start_hms": sec_to_hms(s["start_sec"]), "end_hms": sec_to_hms(s["end_sec"]),
+                    "dur": round(s["end_sec"] - s["start_sec"]), "score": r.get("final_score"),
+                    "in_arc": any(a["episode_id"] == r["episode_id"] and
+                                  highlight_usage.overlaps(s["start_sec"], s["end_sec"], a["start_sec"], a["end_sec"])
+                                  for a in in_arc)})
+    return out
 
 
 # ---------------------------------------------------------------- step 4: build the video
@@ -1039,7 +1286,8 @@ def _key(*parts) -> str:
 
 
 def _tts(text: str, out: Path) -> float:
-    """Narration mp3 through Creater Vid's gen.py (ElevenLabs key + English narrator voice of Creater)."""
+    """Narration mp3 through Creater Vid's gen.py (Studio's own ElevenLabs key when set, else Creater's; English
+    narrator voice of Creater unless compile_voice_id)."""
     if out.is_file() and out.stat().st_size > 1000:
         return ffprobe_duration(out)
     if not CREATER_PY.is_file() or not GEN_PY.is_file():
@@ -1054,10 +1302,10 @@ def _tts(text: str, out: Path) -> float:
         cmd += ["--model", db.get_setting("compile_tts_model")]
     # cwd = the parts folder: no project.json above it, so gen.py keeps no film budget/ledger for this call
     p = subprocess.run([str(x) for x in cmd], cwd=out.parent, capture_output=True, text=True, encoding="utf-8",
-                       errors="replace", timeout=900, creationflags=_NO_WIN)
+                       errors="replace", timeout=900, creationflags=_NO_WIN, env=eleven.gen_env())
     if p.returncode != 0 or not out.is_file():
         msg = (p.stdout + "\n" + p.stderr).strip().splitlines()
-        raise RuntimeError("ElevenLabs: " + " · ".join(msg[-3:])[:500])
+        raise RuntimeError(eleven.explain(" · ".join(msg[-3:])[:500]))
     return ffprobe_duration(out)
 
 
@@ -1218,7 +1466,7 @@ def _run_build(job_id: int) -> None:
                 if src["kind"] == "missing":
                     raise RuntimeError(f"clip {it['ord']} ({it['episode_id']}): video nguồn không còn trên đĩa")
                 it.update(source_kind=src["kind"], source_path=src["path"], source_offset=src["offset"])
-        _set(job_id, status="building", error=None)
+        _set(job_id, status="building", error=None, failed_stage=None)
         _ensure_zoom(job_id, [p["item"] for p in plan if p["type"] == "clip"], parts)
         narr = [p for p in plan if p["type"] == "narration"]
         for n, p in enumerate(narr, 1):
@@ -1258,12 +1506,15 @@ def _run_build(job_id: int) -> None:
         total = ffprobe_duration(final)
         _set(job_id, status="done", out_dir=str(folder), final_path=str(final), final_sec=total, error=None,
              progress_msg=f"xong · {sec_to_hms(total)} · {final}")
+        # mốc "đã dùng" của sổ đếm highlight: video dựng xong. Dựng lại cùng video thì ghi đè, không cộng trùng.
+        highlight_usage.record_build(job_id, [p["item"] for p in plan if p["type"] == "clip"], str(final))
         log.info("compile %s built %s (%.0fs)", job_id, final, total)
         _note(job_id, "done", "Video tổng hợp đã dựng xong", f"{sec_to_hms(total)} · {final.name}")
     except Exception as e:  # noqa: BLE001
         log.exception("compile %s build failed", job_id)
-        _set(job_id, status="failed" if not items(job_id) else "review", error=f"dựng lỗi: {e}"[:1000])
-        _note(job_id, "error", "Dựng video tổng hợp lỗi", str(e))
+        _set(job_id, status="failed" if not items(job_id) else "review", error=f"dựng lỗi: {e}"[:1000],
+             failed_stage="build")
+        _note(job_id, "error", "Dựng video tổng hợp lỗi", str(e) + " · sửa xong bấm ▶ Chạy tiếp (phần đã làm được giữ lại)")
     finally:
         _stop.discard(job_id)
 
@@ -1365,6 +1616,9 @@ def chapters_text(job: dict) -> str:
 def recover_after_restart() -> None:
     """Threads die with the process: a job cut short goes back to a state the user can resume from."""
     with db.tx() as c:
+        c.execute("UPDATE compile_jobs SET failed_stage=CASE status WHEN 'scanning' THEN 'scan' WHEN 'arranging' "
+                  "THEN 'arrange' WHEN 'building' THEN 'build' ELSE 'topic' END "
+                  "WHERE status IN ('queued','topic','scanning','arranging','building')")
         c.execute("UPDATE compile_jobs SET status='failed', error='studio khởi động lại giữa chừng' "
                   "WHERE status IN ('queued','topic','scanning')")
         c.execute("UPDATE compile_jobs SET status=CASE WHEN EXISTS(SELECT 1 FROM compile_items i WHERE i.job_id=compile_jobs.id) "

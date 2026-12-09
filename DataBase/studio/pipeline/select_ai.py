@@ -348,6 +348,9 @@ def select_episode(episode_id: str, progress_cb=None, force: bool = False, stop_
     status = claude_runner.cli_status()
     if not status.get("installed"):
         raise RuntimeError("Claude Code CLI chưa cài hoặc không chạy được (xem README, mục Claude headless).")
+    if not (status.get("logged_in") or status.get("token")):
+        raise RuntimeError(f"{status.get('auth_reason') or 'Claude CLI chưa đăng nhập'}: bấm \"Đăng nhập lại Claude\" "
+                           "(thanh cảnh báo trên cùng hoặc trang Cài đặt) rồi chạy lại.")
     prof = podcasts.for_episode(ep)
     skill = skill_for(prof)
     skill_path = sync_skill(skill)

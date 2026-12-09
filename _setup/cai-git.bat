@@ -6,7 +6,7 @@ echo Dang cai Git for Windows... Windows se hoi quyen Admin: bam Yes.
 echo     ket qua: %errorlevel%
 echo.
 echo Them ffmpeg cua Video Cutter vao PATH cua user (frames.py, Creater Vid can)...
-powershell -NoProfile -Command "$d='C:\Tool\video-cutter-portable\ffmpeg'; $p=[Environment]::GetEnvironmentVariable('Path','User'); if (($p -split ';') -notcontains $d) { [Environment]::SetEnvironmentVariable('Path', ($p.TrimEnd(';') + ';' + $d), 'User'); 'da them' } else { 'da co san' }"
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0sua-path.ps1"
 echo.
 echo Xong. Tat Tool Manager roi mo lai, sau do quay lai Claude va nhan "cai git xong".
 pause

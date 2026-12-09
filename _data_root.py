@@ -1,6 +1,6 @@
 """Thư mục data của MÁY NÀY và format chung của nó (giống nhau trên mọi máy).
 
-Mỗi máy chọn một thư mục gốc (ổ nào cũng được), ghi trong C:\\Tool\\data_root.local.json (không lên Git):
+Mỗi máy chọn một thư mục gốc (ổ nào cũng được), ghi trong <thư mục Tool>\\data_root.local.json (không lên Git):
     {"data_root": "D:\\\\DATA TOOL"}
 
 Bên trong luôn theo cùng một format, nên chép data giữa hai máy chỉ cần chép đúng thư mục con:

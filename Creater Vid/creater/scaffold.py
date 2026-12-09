@@ -64,13 +64,15 @@ def unlink_node_modules(project_folder: Path) -> None:
     """Remove the node_modules junction of a film (the link only) before the folder is trashed, so nothing that
     walks the folder can reach into the shared engine install."""
     link = project_folder / "film" / "node_modules"
-    if link.exists() and (os.path.isjunction(link) or link.is_symlink()):
+    if os.path.isjunction(link) or link.is_symlink():     # not link.exists(): that is False for a broken link
         os.rmdir(link)
 
 
 def _junction(link: Path, target: Path) -> None:
     if link.exists():
         return
+    if os.path.isjunction(link):     # its target is gone (the Tool folder moved): drop the link, make it again
+        os.rmdir(link)
     res = subprocess.run(["cmd", "/c", "mklink", "/J", str(link), str(target)], capture_output=True, text=True,
                          creationflags=_NO_WINDOW)
     if res.returncode != 0:

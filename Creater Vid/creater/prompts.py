@@ -63,6 +63,9 @@ def _paths(p: dict) -> list[str]:
         '- Ảnh tĩnh → clip camera 3D (miễn phí, GPU của máy): "$BGREMOVE_PY" "$PARALLAX_PY" <ảnh> --out <clip.mp4> '
         "--seconds <s> --move <orbit-right|orbit-left|push-in|pull-out|truck-right|truck-left|crane-up|crane-down|drift> "
         '--subject x,y --size 16:9|9:16, hoặc --batch jobs.json cho nhiều cảnh (mục 4.9; "$BGREMOVE_PY" "$PARALLAX_PY" --help).',
+        '- Blender chạy ngầm cho cách dựng Mô phỏng sự việc: "$BLENDER_EXE" -b --factory-startup --python film/blender/<tên>.py -- '
+        '<cảnh> --frames <thư mục> [--still 1,60 --pct 50 | --mp4 <clip.mp4>] [--save <file.blend>]; bộ kit "$RECONKIT_DIR"/reconkit.py, '
+        'mẫu "$RECONKIT_DIR"/example_street.py (mục 4.12; $BLENDER_EXE trống = máy chưa có Blender, báo người dùng).',
         '- GPT vẽ từng lớp của cảnh xếp lớp: "$CREATER_PYTHON" "$LAYERKIT_PY" 3_scenes/scenes.json [--only sc05] [--redo sc05:mid] '
         "(chạy trong thư mục dự án; mục 4.10).",
     ]
@@ -110,6 +113,9 @@ def _brief(p: dict) -> list[str]:
             "dossier": "HỒ SƠ TƯ LIỆU (pipeline dossier): phim dựng từ ảnh, tài liệu, footage THẬT như vật chứng trên bàn "
                        "(engine src/dossier: DossierScene), highlight và dấu chạy theo lời dẫn; AI chỉ tái hiện cảnh không thể có "
                        "ảnh (xếp lớp, mục 4.10); làm bước 1–6 theo mục 4.11 của bộ quy tắc",
+            "recon": "MÔ PHỎNG SỰ VIỆC (pipeline recon): phim dựng lại một sự việc từ HỒ SƠ SỰ VIỆC lập bằng tài liệu gốc "
+                     "(1_script/dossier.json), người nộm không mặt trong bối cảnh 3D dựng bằng script Blender (reconkit), mỗi cảnh "
+                     "mang nhãn mức A/B/C; làm bước 1–6 theo mục 4.12 của bộ quy tắc",
         }.get(p.get("pipeline"), "GHÉP LỚP (pipeline layered): nhân vật tách nền, ghép trên nền vẽ trong engine 3D (mục 4)"))
     return lines
 
@@ -272,6 +278,26 @@ def _doc_step_hints(step_key: str, p: dict) -> list[str]:
             "render": "CÁCH DỰNG HÌNH: HỒ SƠ TƯ LIỆU (mục 4.11). Mỗi cảnh hồ sơ = <DossierScene shot={...} duration scene /> "
                       "(src/dossier, ENGINE.md mục Dossier kit); mốc \"at\" viết theo lời dẫn (\"l12:cụm từ\") để highlight, thẻ, dấu "
                       "khớp chữ. Soát ảnh tĩnh lúc highlight đang quét và lúc thẻ vừa đáp.",
+        }[step_key])
+    if p.get("pipeline") == "recon" and step_key in ("script", "cast", "scenes", "images", "render"):
+        lines.append({
+            "script": "CÁCH DỰNG HÌNH: MÔ PHỎNG SỰ VIỆC (mục 4.12). Trước khi viết một chữ kịch bản, lập 1_script/dossier.json + "
+                      "dossier.md (hồ sơ sự việc, lược đồ mục 11.1) từ tài liệu gốc; video của kênh khác không phải nguồn dữ kiện. "
+                      "Mỗi beat ghi \"facts\": [\"F03\"] và \"basis\": \"A|B|C\". Cuối bước cho một agent độc lập (chỉ nhận dossier.json, "
+                      "sources.json, script.json) soát từng câu lời dẫn với nguồn, ghi kết quả vào dossier.json mục review.",
+            "cast": "CÁCH DỰNG HÌNH: MÔ PHỎNG SỰ VIỆC (mục 4.12). Nhân vật là người nộm không mặt (depiction \"mannequin\"): ghi kiểu "
+                    "(man | woman | child, hood), chiều cao tương đối, có nêu tên không. Không vẽ ảnh thử vai, không candidates.",
+            "scenes": "CÁCH DỰNG HÌNH: MÔ PHỎNG SỰ VIỆC (mục 4.12). Lập \"sets\" (bối cảnh 3D: mặt bằng, vật thể, dữ kiện làm căn cứ) và "
+                      "mỗi cảnh ghi \"tool\": \"blender|three|parallax|graphic\", \"set\", \"action\", \"camera\", \"facts\", \"basis\": \"A|B|C\", "
+                      "\"label\" (nhãn sẽ hiện trên hình). three = sơ đồ 3D nhìn từ trên cho «ai ở đâu, đi đường nào» (rẻ, render cùng phim); "
+                      "blender = cảnh cận cần ánh sáng và cảm xúc. Asset ảnh AI chỉ cho cảnh parallax và nền cảnh đồ họa.",
+            "images": "CÁCH DỰNG HÌNH: MÔ PHỎNG SỰ VIỆC (mục 4.12). Viết film/blender/<tên>.py theo mẫu example_street.py, render ảnh "
+                      "thử mỗi cảnh (--still, --pct 50) vào 4_images/stills/, ghép bảng 4_images/sheet_blender_*.jpg và tự xem trước khi "
+                      "báo. Manifest kind \"blender\" (file = ảnh thử, usd 0). Lưu film/blender/<tên>.blend. Chưa render đủ khung ở bước này.",
+            "render": "CÁCH DỰNG HÌNH: MÔ PHỎNG SỰ VIỆC (mục 4.12). Số khung mỗi cảnh lấy từ lời dẫn đã thu; render từng cảnh bằng "
+                      "--frames + --mp4 film/public/blender/<cảnh>.mp4 (chạy nền, lần lượt từng cảnh, một cảnh ~5–8 phút), rồi dựng "
+                      "timeline trong engine với clip làm nền (OffthreadVideo, như clip parallax ở mục 4.9). Cảnh tool three dựng bằng bộ kit "
+                      "src/plan3d (ENGINE.md mục Plan kit, mẫu engine showcase/Plan3D.tsx), cùng toạ độ với bối cảnh Blender. Mỗi cảnh hiện nhãn theo basis.",
         }[step_key])
     return lines
 

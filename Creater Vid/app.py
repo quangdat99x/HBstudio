@@ -860,6 +860,22 @@ def api_setup_jobs():
     return jsonify(health.jobs())
 
 
+@app.route("/api/claude/auth")
+def api_claude_auth():
+    """Login state of the Claude CLI (?force=1 skips the 60 s cache)."""
+    from creater import claude_runner
+    st = claude_runner.auth_status(force=request.args.get("force") == "1")
+    return jsonify({**st, "token": claude_runner._has_token()})
+
+
+@app.route("/api/claude/login", methods=["POST"])
+def api_claude_login():
+    """Open a `claude auth login` window on this machine."""
+    from creater import claude_runner
+    res = claude_runner.start_login()
+    return jsonify(res), (200 if res.get("ok") else 400)
+
+
 @app.route("/api/claude/probe", methods=["POST"])
 def api_claude_probe():
     """One tiny Claude turn with the chosen model/effort: login state and the model that actually answers."""

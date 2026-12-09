@@ -39,7 +39,9 @@ _state: dict[int, dict] = {}               # hook id -> {"status", "msg", "out",
 
 
 def generate_sfx(prompt: str, out: Path, seconds: float | None = DEFAULT_SFX_SEC) -> Path:
-    """A sound effect from ElevenLabs (sound generation) through Creater Vid's gen.py and its ElevenLabs key."""
+    """A sound effect from ElevenLabs (sound generation) through Creater Vid's gen.py (Studio's own ElevenLabs key
+    when set on the Settings page, else Creater's)."""
+    from .. import eleven
     from .compile_video import CREATER_PY, GEN_PY
     if not CREATER_PY.is_file() or not GEN_PY.is_file():
         raise RuntimeError(f"không thấy Creater Vid ({GEN_PY}) để tạo sound effect bằng ElevenLabs")
@@ -50,10 +52,10 @@ def generate_sfx(prompt: str, out: Path, seconds: float | None = DEFAULT_SFX_SEC
         cmd += ["--seconds", f"{seconds:g}"]
     # cwd = the sfx folder: no project.json above it, so gen.py keeps no film budget/ledger for this call
     p = subprocess.run([str(x) for x in cmd], cwd=out.parent, capture_output=True, text=True, encoding="utf-8",
-                       errors="replace", timeout=300, creationflags=_NO_WIN)
+                       errors="replace", timeout=300, creationflags=_NO_WIN, env=eleven.gen_env())
     if p.returncode != 0 or not out.is_file():
         msg = (p.stdout + "\n" + p.stderr).strip().splitlines()
-        raise RuntimeError("ElevenLabs: " + " · ".join(msg[-3:])[:500])
+        raise RuntimeError(eleven.explain(" · ".join(msg[-3:])[:500]))
     return out
 
 

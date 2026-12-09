@@ -59,6 +59,7 @@ NODES = [
                 ("claude_model_compile_title", "Model viết title", MODELS), ("claude_effort_compile_title", "Effort viết title", EFFORTS),
                 ("compile_max_scan_tokens", "Ngân sách token quét", "number"),
                 ("compile_scan_parallel", "Số lô quét song song", "number"),
+                ("compile_max_show_share", "Trần mỗi show (% thời lượng clip, 0 = không giới hạn)", "number"),
                 ("compile_batch_retries", "Số lần hỏi lại khi một lô lỗi", "number"),
                 ("compile_batch_on_fail", "Lô vẫn lỗi sau khi hỏi lại (skip = bỏ qua lô, stop = dừng cả job)", ["skip", "stop"]),
                 ("compile_pool_factor", "Dừng mở rộng tầng khi kho ứng viên ≥ N × thời lượng (0 = quét hết)", "number"),
@@ -86,8 +87,8 @@ FILES = {
                ".claude/skills/chon-noi-dung-jre-v2/ (skill Claude chạy để chọn nội dung)",
                "studio/pipeline/orchestrator.py (_stage_select)"],
     "review": ["studio/pipeline/orchestrator.py (approve, review_gate)", "templates/episode.html"],
-    "cut": ["studio/pipeline/cut.py (gọi Video Cutter ở C:/Tool/video-cutter-portable)", "studio/pipeline/orchestrator.py (_stage_cut)"],
-    "zoom": ["studio/pipeline/zoom.py (gọi Podcast Zoom ở C:/Tool/podcast-zoom-tool)",
+    "cut": ["studio/pipeline/cut.py (gọi Video Cutter ở ../video-cutter-portable)", "studio/pipeline/orchestrator.py (_stage_cut)"],
+    "zoom": ["studio/pipeline/zoom.py (gọi Podcast Zoom ở ../podcast-zoom-tool)",
              "studio/pipeline/orchestrator.py (enqueue_zoom, run_zoom, _stage_zoom)"],
     "index": ["studio/search.py", "studio/ingest.py", "studio/tagging.py", "studio/pipeline/orchestrator.py (_stage_index)"],
     "ready": ["studio/pipeline/orchestrator.py (_delete_source)", "studio/maintenance.py", "templates/episodes.html"],
@@ -96,7 +97,7 @@ FILES = {
     "hookjoin": ["studio/pipeline/hook_join.py", "studio/pipeline/hook_recut.py"],
     "compile": ["studio/pipeline/compile_video.py", "studio/pipeline/topic_scan.py", "templates/compile.html",
                 "templates/compile_job.html", "templates/compilations.html"],
-    "docext": ["studio/pipeline/doc_extend.py (gọi Creater Vid ở C:/Tool/Creater Vid)"],
+    "docext": ["studio/pipeline/doc_extend.py (gọi Creater Vid ở ../Creater Vid)"],
 }
 GRAPH_FILES = "studio/flow.py (NODES, EDGES, FILES), templates/pipeline.html, static/devchat.js, app.py (route /pipeline)"
 

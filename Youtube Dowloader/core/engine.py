@@ -3,7 +3,7 @@ yt-dlp engine: core download and info extraction logic.
 
 Every request runs without cookies first (works for nearly every video and
 never puts the Google account at risk). If YouTube bot-checks that attempt and
-the 4G dongle is plugged in, the dongle is rebooted for a new IP and the
+the 4G dongle is turned on (USE_DONGLE) and plugged in, it is rebooted for a new IP and the
 attempt retried; only then come cookies.txt and the installed browsers.
 yt-dlp keeps itself up to date, because YouTube breaks it every few weeks and
 each fix ships as a new release.
@@ -318,9 +318,10 @@ def _base_opts(logger=None) -> dict:
     }
     if JS_RUNTIMES:
         opts['js_runtimes'] = JS_RUNTIMES
-    # With the 4G dongle plugged in, YouTube traffic always goes through it,
-    # whichever connection Windows prefers for everything else.
-    source = dongle.local_ip()
+    # With USE_DONGLE on and the 4G dongle plugged in, YouTube traffic goes
+    # through it, whichever connection Windows prefers for everything else.
+    # A dongle that is plugged in but offline is skipped, or every job hangs at 0%.
+    source = dongle.online_ip()
     if source:
         opts['source_address'] = source
     if logger is not None:
@@ -356,7 +357,7 @@ def _diagnose(error_msg: str, collector) -> str:
             hint += (f"Đã thử proxy nhưng bị chặn/lỗi ({st['ready']}/{st['total']} proxy còn dùng được, "
                      "proxy bị chặn sẽ nghỉ 30 phút). Proxy datacenter thường bị YouTube chặn sẵn, "
                      "nên dùng proxy residential/mobile. ")
-        if dongle.local_ip():
+        if dongle.online_ip():
             hint = (
                 "Đổi IP 4G lần này không qua được (tool chỉ khởi động lại dongle tối đa "
                 f"1 lần mỗi {DONGLE_RESET_EVERY // 60} phút). " if DONGLE_PASSWORD else

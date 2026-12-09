@@ -177,6 +177,9 @@ DEFAULT_SETTINGS = {
     "trends_anchor": "Graham Hancock",   # reference term = 100; changing it re-measures every guest
     "trends_geo": "US",                  # country code, or "world"
     "trends_time": "today 12-m",         # Trends period: today 3-m | today 12-m | today 5-y
+    # search volume of the core keywords, to sort highlights (studio/kw_volume.py)
+    "kw_source": "auto",             # auto = vidIQ when there is a key, else Google Trends | vidiq | trends
+    "vidiq_api_key": "",             # app.vidiq.com/account/settings/mcp
     "claude_model_topic": "sonnet",  # topic compilation from full episodes (reads many windows: cheaper model by default)
     "claude_effort_topic": "medium",
     "claude_model_topic_keywords": "haiku",   # one tiny call that proposes the filter keywords
@@ -187,7 +190,8 @@ DEFAULT_SETTINGS = {
 
 VIDEO_EXTS = {".mp4", ".mkv", ".webm", ".mov", ".m4v"}
 
-# Video tổng hợp (studio/pipeline/compile_video.py): narration goes through Creater Vid's gen.py (its ElevenLabs key)
+# Video tổng hợp (studio/pipeline/compile_video.py): narration goes through Creater Vid's gen.py (Studio's own
+# ElevenLabs key when set, else Creater's)
 DEFAULT_SETTINGS.update({
     "claude_model_compile_topic": "sonnet",   # reads the picked highlight, names topic + filter keywords
     "claude_effort_compile_topic": "low",
@@ -205,7 +209,13 @@ DEFAULT_SETTINGS.update({
     # The scan reads the keyword tiers in order (1 core -> 2 near -> 3 wide) and stops before the next tier once the
     # candidate pool is this many times the requested length (0 = always read every tier)
     "compile_pool_factor": "1.5",
+    # No show takes more than this % of the clip time (seed included); every main show is an equal source, only
+    # role=support shows are supplementary. Windows of a show above it are read last. 0 = no limit
+    "compile_max_show_share": "50",
     "compile_voice_id": "",                   # empty = Creater's English narrator voice
+    # Studio's own ElevenLabs account (studio/eleven.py), separate from Creater Vid's: empty = Creater's key
+    "studio_elevenlabs_api_key": "",
+    "studio_elevenlabs_base_url": "",         # empty = api.elevenlabs.io; a reseller key: its address
     "compile_tts_model": "eleven_v3",         # audio tags ([grave], [whispers] ...) need v3/v4
     "compile_card_text": "1",                 # 1 = show the narration text on the card
     "compile_video_encoder": "auto",          # auto = NVENC when the GPU encodes, x264 = always CPU

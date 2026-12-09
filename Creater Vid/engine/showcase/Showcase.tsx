@@ -9,6 +9,7 @@ import {
   LowerThird, MaskTitle, NEWS_THEME, PullQuote, PunchWords, Scramble, TRANSITION_LEN, TransitionKind, Typewriter,
 } from '../src/kit';
 import {DOSSIER_LEN, DossierShowcase} from './Dossier';
+import {PLAN3D_LEN, Plan3DShowcase} from './Plan3D';
 import L05 from '../public/kit-demo/sc05/layers.json';
 import L19 from '../public/kit-demo/sc19/layers.json';
 import L25 from '../public/kit-demo/sc25/layers.json';
@@ -163,5 +164,6 @@ export const ShowcaseRoot: React.FC = () => (
   <>
     <Composition id="KitShowcase" component={Showcase} durationInFrames={SHOWCASE_LEN} fps={30} width={1920} height={1080} />
     <Composition id="DossierShowcase" component={DossierShowcase} durationInFrames={DOSSIER_LEN} fps={30} width={1920} height={1080} />
+    <Composition id="Plan3DShowcase" component={Plan3DShowcase} durationInFrames={PLAN3D_LEN} fps={30} width={1920} height={1080} />
   </>
 );

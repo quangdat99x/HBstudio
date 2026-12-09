@@ -153,7 +153,7 @@ def _head() -> str:
 
 def status(fetch: bool = True) -> dict:
     if not is_repo():
-        return {"ok": False, "error": "C:\\Tool chưa là repo Git"}
+        return {"ok": False, "error": f"{BASE_DIR} chưa là repo Git"}
     enforce_role()
     url = remote_url()
     if not url:

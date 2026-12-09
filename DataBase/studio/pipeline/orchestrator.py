@@ -408,17 +408,62 @@ class Orchestrator:
             return {"message": f"đã bỏ {episode_id} khỏi hàng đợi"}
         return {"message": f"{episode_id} không chạy"}
 
+    def prioritize(self, episode_id: str, kind: str) -> dict:
+        """Move the episode's waiting item of that kind to the head of its lane. A pipeline run keeps the flag, so
+        its next steps also go ahead of the other waiting items in the lanes they reach."""
+        with self.cv:
+            found = self._find(episode_id, kind)
+            if not found:
+                return {"error": f"{episode_id} không còn trong hàng đợi"}
+            lane, item, is_running = found
+            item["priority"] = True
+            if is_running:
+                return {"message": f"{episode_id} đang chạy ở làn {LANE_VI[lane]}; các bước sau của nó sẽ được ưu tiên"}
+            self.lanes[lane].remove(item)
+            self.lanes[lane].appendleft(item)
+            self.cv.notify_all()
+        return {"message": f"đã đưa {episode_id} ({_item_step(item)}) lên đầu làn {LANE_VI[lane]}"}
+
+    def _requeue(self, lane: str, item: dict) -> None:
+        """Put a pipeline run into the lane of its next step: after the other prioritized items when it is one,
+        else at the back. Call with self.cv held."""
+        q = self.lanes[lane]
+        if not item.get("priority"):
+            q.append(item)
+            return
+        pos = next((i for i, it in enumerate(q) if not it.get("priority")), len(q))
+        q.insert(pos, item)
+
     def is_busy(self) -> bool:
         with self.cv:
             return any(self.running.values()) or any(self.lanes.values())
 
     def status(self) -> dict:
         """running: episodes working right now (one per lane at most); queue: episodes waiting for a lane.
+        lanes[ln].items: the lane in the order it will run, the running item first (pos 0), then the waiting ones.
         current (the first running episode) is kept for old callers."""
+        def _desc(it: dict, pos: int, busy: set[str]) -> dict:
+            d = {"ep": it["ep"], "kind": it["kind"], "step": _item_step(it), "step_vi": STAGE_VI.get(_item_step(it), _item_step(it)),
+                 "pos": pos, "priority": bool(it.get("priority")), "running": pos == 0,
+                 "blocked": pos > 0 and it["ep"] in busy}             # waits for its own step in another lane
+            if it["kind"] in ("cut", "zoom"):
+                d["clips"] = None if it.get("segment_ids") is None else len(it["segment_ids"])
+            return d
+
         with self.cv:
-            lanes = {ln: {"label": LANE_VI[ln], "running": self.running[ln]["ep"] if self.running[ln] else None,
-                          "step": _item_step(self.running[ln]), "waiting": [it["ep"] for it in self.lanes[ln]]}
-                     for ln in LANES}
+            busy = {it["ep"] for it in self.running.values() if it}
+            lanes = {}
+            for ln in LANES:
+                cur = self.running[ln]
+                items = ([_desc(cur, 0, busy)] if cur else []) + [_desc(it, i, busy) for i, it in enumerate(self.lanes[ln], 1)]
+                lanes[ln] = {"label": LANE_VI[ln], "running": cur["ep"] if cur else None, "step": _item_step(cur),
+                             "waiting": [it["ep"] for it in self.lanes[ln]], "items": items}
+        eps = {d["ep"] for v in lanes.values() for d in v["items"]}
+        guests = {r["id"]: r["guest"] for r in db.rows("SELECT id, guest FROM episodes WHERE id IN (%s)"
+                                                       % ",".join("?" * len(eps)), tuple(eps))} if eps else {}
+        for v in lanes.values():
+            for d in v["items"]:
+                d["guest"] = guests.get(d["ep"]) or ""
         running = list(dict.fromkeys(v["running"] for v in lanes.values() if v["running"]))
         queue = [e for e in dict.fromkeys(e for v in lanes.values() for e in v["waiting"]) if e not in running]
         return {"current": running[0] if running else None, "running": running, "queue": queue, "lanes": lanes}
@@ -453,7 +498,7 @@ class Orchestrator:
             with self.cv:
                 self.running[lane] = None
                 if nxt is not None:
-                    self.lanes[nxt_lane].append(nxt)
+                    self._requeue(nxt_lane, nxt)
                 else:
                     self.stop_requested.discard(episode_id)
                 self.cv.notify_all()

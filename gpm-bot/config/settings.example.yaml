@@ -1,0 +1,54 @@
+# Chép file này thành settings.yaml rồi sửa, hoặc để giao diện tự tạo khi bấm "Lưu cài đặt".
+# Chỉ cần ghi mục khác mặc định. Toàn bộ mặc định: gpm_bot/config.py
+
+gpm:
+  api_url: http://127.0.0.1:9495       # GPM Login -> mục API
+  keep_open_if_already_running: true   # profile đang mở tay thì chạy xong không tắt
+
+run:
+  concurrency: 2                       # số profile chạy cùng lúc
+
+human:
+  read_seconds: [10, 20]               # ở lại mỗi bài (giây)
+
+ai:
+  provider: claude_cli                 # claude_cli = tài khoản Claude đang đăng nhập, không cần key | anthropic | openai | none
+  claude_cli:
+    model: ""                          # trống = mặc định của tài khoản; hoặc haiku / sonnet / opus
+  anthropic:
+    api_key: ""
+    model: claude-opus-5-5
+  openai:
+    api_key: ""
+    model: gpt-5-mini
+
+sheets:
+  mode: browser                        # browser = trong profile | api = gspread + service account
+  share_with: ""                       # (mode api) email được share file
+  column_widths: {D: 300, E: 500, F: 220}
+
+news_digest:
+  paywall_sources:
+    - WSJ
+    - The Wall Street Journal
+    - Financial Times
+    - The Economist
+    - The New York Times
+    - Bloomberg
+
+gmail:
+  pool: []                             # danh sách địa chỉ email, nhập ở tab Cài đặt cho tiện
+  content_mode: auto                   # auto = AI nếu có key, không thì mẫu | template | ai
+  language: English
+
+webshare:
+  enabled: false
+  api_key: ""
+  mode: backbone                       # backbone = residential | direct = datacenter / ISP
+  country: VN
+
+telegram:
+  enabled: false
+  bot_token: ""                        # lấy từ @BotFather
+  chat_ids: []                         # chat id được phép điều khiển và nhận thông báo
+  notify_each_profile: true

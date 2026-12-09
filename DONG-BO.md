@@ -1,6 +1,6 @@
 # Đồng bộ bộ tool giữa các máy
 
-Code của `C:\Tool` nằm trong một repo GitHub private (remote `origin`, nhánh `main`). Chỉ có code đi qua Git:
+Code của bộ tool (thư mục Tool, ổ nào cũng được) nằm trong một repo GitHub private (remote `origin`, nhánh `main`). Chỉ có code đi qua Git:
 database (`studio.db`, `creater.db`), `.venv`, model Whisper/AI, ffmpeg, log, `work/`, `output/` và file bí mật
 (`.env`, `cookies.txt`, `proxies.txt`) ở lại từng máy (xem `.gitignore`). Vì vậy mỗi máy có dữ liệu, kho highlight và
 cài đặt (vd `media_root`) riêng.
@@ -13,13 +13,14 @@ Bên trong luôn cùng một format trên mọi máy:
 <thư mục data>\YouTube\Full\              video tập đầy đủ + <tên video>.transcript.json
 <thư mục data>\YouTube\Full\<MÃ - Show>\  như trên, chia theo show (vd `WHYFILES - The Why Files`, `JRE - Joe Rogan Experience`)
 <thư mục data>\YouTube\Cutlists\          cutlist_<TẬP>.json
+<thư mục data>\YouTube\Cutlists\_highlight_usage.json   số lần mỗi đoạn đã dùng trong video tổng hợp (Studio)
 <thư mục data>\YouTube\Output\Clips\<tập>\    clip, bản zoom, nối hook, phim tài liệu, thumbnail, _studio.json
 <thư mục data>\YouTube\Output\Tong-hop\        video tổng hợp (parts\ = file trung gian lúc ghép)
 <thư mục data>\VideoLab\creater-projects\<dự án>\   dự án Creater Vid (có project.json)
 ```
 
 **Data gốc và video tạo ra tách riêng.** `Full\` + `Cutlists\` là data gốc: video tập và kết quả chọn nội dung, luôn
-giữ. `Output\` là mọi video tool tạo ra (cắt, zoom, nối hook, phim tài liệu, tổng hợp): xoá lúc nào cũng được vì
+giữ (sổ đếm số lần dùng highlight `_highlight_usage.json` cũng nằm ở `Cutlists\`, nên xoá video tổng hợp không mất số đếm). `Output\` là mọi video tool tạo ra (cắt, zoom, nối hook, phim tài liệu, tổng hợp): xoá lúc nào cũng được vì
 làm lại được từ data gốc. Pipeline **không tự cắt clip** nữa: chạy xong chọn nội dung là dừng (transcript → chọn
 nội dung → kho highlight). Cần đoạn nào thì vào trang tập bấm **✂ Cắt đoạn này** (hoặc tick nhiều đoạn → ✂ Cắt đoạn
 đã chọn): Video Cutter cắt đúng đoạn đó (kèm hook) từ video Full vào `Output\Clips\<tập>\`. Bấm 🔍 Zoom ở đoạn chưa
@@ -68,7 +69,7 @@ Mọi máy khác là **máy phụ**: chỉ lấy code của máy chính về, kh
 - Trên máy phụ, Tool Manager tự khoá Git của máy đó: `git commit` bị hook chặn, `git push` trỏ vào địa chỉ giả nên
   không đi đâu được (kể cả Claude hay người gõ lệnh tay trên máy phụ).
 - Muốn sửa tool thì sửa trên máy chính. Lỡ sửa trên máy phụ: bấm **⬇ Lấy code máy chính**, các file sửa được sao lưu
-  vào `C:\Tool\_sync_backup\<thời gian>-may-phu\` rồi bỏ, code về đúng bản GitHub. Cần giữ thì chép file sao lưu sang
+  vào `<Tool>\_sync_backup\<thời gian>-may-phu\` rồi bỏ, code về đúng bản GitHub. Cần giữ thì chép file sao lưu sang
   máy chính, sửa ở đó rồi đồng bộ.
 - Đổi máy chính: trên máy chính hiện tại sửa `main_machine` trong `_sync_main.json` thành tên máy mới (`COMPUTERNAME`),
   bấm Đồng bộ, rồi mở lại Tool Manager ở hai máy.
@@ -81,12 +82,17 @@ Mọi máy khác là **máy phụ**: chỉ lấy code của máy chính về, kh
   `pip install` vào đúng venv của tool.
 - Đổi `run.pyw` / `_sync.py` thì đóng và mở lại Tool Manager để dùng bản mới.
 
+## Chuyển thư mục Tool sang ổ khác
+Đóng Tool Manager và mọi tool, chuyển cả thư mục, rồi bấm đúp `_setup\sau-khi-chuyen-thu-muc.bat`: sửa PATH ffmpeg và
+shortcut Tool Manager (taskbar, Start menu). Liên kết `film\node_modules` của dự án Creater tự nối lại khi chạy bước
+dựng phim tiếp theo. Các `.venv` vẫn chạy; riêng `pip.exe` trong đó nhớ chỗ cũ, dùng `python -m pip`.
+
 ## Nối một máy vào repo (một lần)
 1. Cài Git nếu chưa có: `_setup\cai-git.bat`.
-2. Máy đã có bộ tool chép từ trước: chép `_setup\noi-github.bat` + `noi-github.ps1` vào `C:\Tool\_setup\`, bấm đúp
+2. Máy đã có bộ tool chép từ trước: chép `_setup\noi-github.bat` + `noi-github.ps1` vào `<Tool>\_setup\`, bấm đúp
    `noi-github.bat`, dán link repo. Script sao lưu mọi file code khác bản GitHub vào `_sync_backup\<thời gian>\`,
    chuyển lịch sử Git cũ của DataBase / Creater Vid sang `.git-cu\`, rồi lấy đúng bản GitHub. Dữ liệu không bị đụng.
-3. Máy mới tinh: `git clone <link> C:\Tool`, chạy `_setup\cai-dat.bat`, tạo `.venv` cho từng tool từ
+3. Máy mới tinh: `git clone <link> <thư mục Tool>`, chạy `_setup\cai-dat.bat`, tạo `.venv` cho từng tool từ
    `requirements.txt`, `npm install` trong `Creater Vid\engine`, chép ffmpeg và model (`video-cutter-portable\whisper_models`,
    `podcast-zoom-tool\models\whisper`, `bgremove\hf`) từ máy cũ, tạo lại `.env` / `cookies.txt` / `proxies.txt`.
 4. Mở Tool Manager, bấm **📁 Thư mục data**, chọn thư mục data của máy đó (tool tự tạo `YouTube\…` và

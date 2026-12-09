@@ -124,6 +124,8 @@ def tool_env(kind: str = "doc") -> dict:
             **({"PATH": os.pathsep.join(cuda + [os.environ.get("PATH", "")])} if cuda else {}),
             "ENABLE_CLAUDEAI_MCP_SERVERS": "false",           # claude.ai connectors stay out of film turns
             "CREATER_PYTHON": sys.executable, "GEN_PY": str(config.GEN_PY), "PARALLAX_PY": str(config.PARALLAX_PY), "LAYERKIT_PY": str(config.LAYERKIT_PY),
+            # the "recon" pipeline: Blender headless + the kit its scene scripts import
+            "BLENDER_EXE": config.blender_exe(db.get_setting("blender_exe")) or "", "RECONKIT_DIR": str(config.RECON_DIR),
             # local background removal (BiRefNet on the GPU) and whisper for the narration timing
             "BGREMOVE_PY": str(bg), "BGREMOVE_HF": str(bg.parents[2] / "hf") if len(bg.parents) > 2 else "",
             "WHISPER_PY": whisper_py or "",

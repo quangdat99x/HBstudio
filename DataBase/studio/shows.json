@@ -90,7 +90,7 @@
     "host_short": "Lex",
     "channel": "Lex Fridman Highlights",
     "audience": "khán giả YouTube Mỹ",
-    "patterns": "{guest}: {*} Lex Fridman Podcast #{num}",
+    "patterns": "re:^\\s*(?![^:：|｜]*\\b(?:in|of|vs|war|debate|crisis|team)\\b)(?P<guest>[^:：|｜#]{2,80}?)\\s*[:：]\\s*.+?[|｜]\\s*Lex Fridman(?:\\s*Podcast)?\\s*#\\s*(?P<num>\\d+)\\s*$\nre:^\\s*(?P<guest>[^:：|｜#]{2,80}?)\\s+Interview\\s*[|｜]\\s*Lex Fridman(?:\\s*Podcast)?\\s*#\\s*(?P<num>\\d+)\\s*$\nre:[|｜]\\s*Lex Fridman(?:\\s*Podcast)?\\s*#\\s*(?P<num>\\d+)\\s*$",
     "select_skill": "chon-noi-dung-lex",
     "title_skill": "viet-tittle-lex",
     "thumb_template": "DAHVNt9L56k",

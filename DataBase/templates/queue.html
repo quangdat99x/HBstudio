@@ -55,17 +55,21 @@
 
 {% if pipe.lanes %}
 <section class="card">
-  <div class="card-header"><h2>Làn xử lý</h2><span class="muted">mỗi làn chạy một việc, các làn chạy song song</span></div>
-  <div class="card-body row gap">
-    {% for ln, v in pipe.lanes.items() %}
-      <div class="grow">
-        <strong>{{ v.label }}</strong>:
-        {% if v.running %}<span class="badge job-running">{{ v.running }} · {{ v.step }}</span>{% else %}<span class="muted">rảnh</span>{% endif %}
-        {% if v.waiting %}<div class="muted small">chờ: {{ v.waiting|join(', ') }}</div>{% endif %}
-      </div>
-    {% endfor %}
-  </div>
+  <div class="card-header"><h2>Làn xử lý <span class="muted" id="lane-count"></span></h2><span class="muted small">mỗi làn chạy một việc, các làn chạy song song · thứ tự từ trên xuống là thứ tự sẽ chạy · ⇧ đưa việc lên đầu làn</span></div>
+  <div class="card-body lane-grid" id="lane-grid"></div>
 </section>
+<style>
+  .lane-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 12px; }
+  .lane-col { border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; min-height: 60px; }
+  .lane-col h3 { margin: 0 0 6px; font-size: 14px; display: flex; justify-content: space-between; }
+  .lane-item { display: flex; align-items: center; gap: 6px; padding: 4px 0; border-top: 1px solid var(--border); font-size: 13px; }
+  .lane-item:first-of-type { border-top: 0; }
+  .lane-item .lane-pos { width: 22px; text-align: right; color: var(--text-secondary); flex: none; }
+  .lane-item .lane-main { flex: 1; min-width: 0; }
+  .lane-item .lane-main .small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .lane-item.running { font-weight: 500; }
+  .lane-item.prio .lane-pos { color: var(--warning); }
+</style>
 {% endif %}
 
 <section class="card">
@@ -136,6 +140,39 @@ async function stopEpisode(id){ const r=await api('/api/episodes/'+id+'/stop',{}
 async function rescan(){ toast('Đang quét…'); const r=await api('/api/scan',{}); toast('Quét xong: '+(r.cutlists||[]).length+' cutlist, '+(r.folders||[]).length+' thư mục'); setTimeout(()=>location.reload(),1500); }
 setInterval(async()=>{ try{ const jobs=await (await fetch('/api/jobs')).json(); const tb=document.querySelector('#jobs-table tbody');
   tb.innerHTML=jobs.slice(0,60).map(j=>`<tr><td>${j.id}</td><td>${j.episode_id}</td><td>${j.stage}</td><td><span class="badge job-${j.status}">${j.status}</span></td><td>${Math.round(j.progress||0)}%</td><td class="small">${esc((j.error||j.message||'').slice(0,200))}</td><td class="muted small">${j.started_at||''}</td></tr>`).join(''); }catch(e){} }, 5000);
+
+// ---------------------------------------------------------------- làn xử lý
+let laneLast = '';
+function laneItem(it){
+  const what = esc(it.step_vi||it.step||'') + (it.clips!=null ?` · ${it.clips} đoạn` : (it.kind==='zoom' ? ' · tất cả clip' : ''));
+  const pos = it.running ? '▶' : (it.priority ? '⇧' : it.pos);
+  let st = '';
+  if(it.running) st = '<span class="badge job-running">đang chạy</span>';
+  else if(it.blocked) st = '<span class="badge job-queued" title="Tập này đang chạy một bước ở làn khác, xong bước đó mới vào làn này">đợi làn khác</span>';
+  const up = !it.running && (it.pos > 1 || !it.priority)
+    ?`<button class="btn btn-tiny" onclick="lanePrio('${esc(it.ep)}','${esc(it.kind)}')" title="Ưu tiên: đưa lên đầu làn${it.kind==='pipe' ? ', các bước sau của tập cũng được ưu tiên' : ''}">⇧ Ưu tiên</button>` : '';
+  const stop = `<button class="btn btn-tiny btn-ghost" onclick="laneStop('${esc(it.ep)}')" title="${it.running ? 'Dừng tập này' : 'Bỏ tập khỏi hàng đợi'}">×</button>`;
+  return `<div class="lane-item ${it.running?'running':''} ${it.priority?'prio':''}">
+    <span class="lane-pos">${pos}</span>
+    <div class="lane-main"><a href="/episodes/${esc(it.ep)}">${esc(it.ep)}</a> <span class="muted">${what}</span>
+      ${it.guest ? `<div class="small muted">${esc(it.guest)}</div>` : ''}</div>
+    ${st} ${up} ${stop}</div>`;
+}
+async function laneLoad(){
+  const grid = document.getElementById('lane-grid'); if(!grid) return;
+  try{
+    const p = await (await fetch('/api/pipeline')).json(); const j = JSON.stringify(p.lanes||{}); if(j===laneLast) return; laneLast = j;
+    const lanes = Object.values(p.lanes||{}); let waiting = 0;
+    grid.innerHTML = lanes.map(v => { const items = v.items||[]; waiting += items.filter(i=>!i.running).length;
+      const n = items.filter(i=>!i.running).length;
+      return `<div class="lane-col"><h3><span>${esc(v.label)}</span><span class="muted small">${items.some(i=>i.running) ? 'đang chạy' : 'rảnh'}${n ? ` · ${n} chờ` : ''}</span></h3>
+        ${items.length ? items.map(laneItem).join('') : '<div class="muted small">không có việc</div>'}</div>`; }).join('');
+    document.getElementById('lane-count').textContent = waiting ? `(${waiting} việc đang chờ)` : '';
+  }catch(e){}
+}
+async function lanePrio(ep, kind){ const r = await api('/api/pipeline/prioritize', {episode_id: ep, kind}); toast(r.error||r.message||'Đã ưu tiên'); laneLast=''; laneLoad(); }
+async function laneStop(ep){ if(!confirm(`Dừng / bỏ ${ep} khỏi hàng đợi?`)) return; const r = await api('/api/episodes/'+ep+'/stop', {}); toast(r.error||r.message||'Đã gửi lệnh dừng'); laneLast=''; laneLoad(); }
+laneLoad(); setInterval(laneLoad, 3000);
 
 // ---------------------------------------------------------------- danh sách chờ
 let lqItems = [], lqFilterKey = 'all';

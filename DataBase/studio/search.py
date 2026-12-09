@@ -86,7 +86,8 @@ def _fts_query(q: str) -> str:
 def search(q: str = "", *, episode_id: str = None, podcast_id: str = None, guest: str = None, kind: str = None,
            min_intensity: float = None, min_gtf: float = None, min_score: float = None, keyword_reach: str = None,
            status: str = None, theme: str = None, topic: str = None, unused: bool = False, limit: int = 30,
-           offset: int = 0, group: str = None) -> list[dict]:
+           offset: int = 0, group: str = None, sort: str = "") -> list[dict]:
+    """`sort`: "" = best text match (score when there is no text) | "score" | "search" (volume of the core keyword)."""
     conn = db.get_conn()
     where, params = [], []
     if group:                                      # guest group (Khách mời page): episodes of its guests
@@ -129,17 +130,22 @@ def search(q: str = "", *, episode_id: str = None, podcast_id: str = None, guest
                    "s.core_keyword, s.keyword_reach, s.status, s.clip_path, s.clip_zoomed_path, s.parent_id, "
                    "CASE WHEN json_valid(s.analysis_json) THEN substr(json_extract(s.analysis_json, '$.tom_tat'), 1, 400) END "
                    "AS tom_tat_preview")
+    by_score = "s.final_score DESC NULLS LAST, s.intensity DESC NULLS LAST, s.episode_id, s.rank"
+    join, join_params, order = "", [], "score" if fts and sort != "score" else by_score
+    if sort == "search":
+        from . import kw_volume
+        join, order, join_params = kw_volume.order_sql()
     if fts:
         sql = (f"{base_select}, bm25(segments_fts, 10.0, 5.0, 5.0, 3.0, 3.0, 4.0, 6.0, 2.0, 3.0, 4.0, 2.0, 1.0, 1.0) AS score "
-               f"FROM segments_fts f JOIN segments s ON s.id=f.rowid JOIN episodes e ON e.id=s.episode_id "
+               f"FROM segments_fts f JOIN segments s ON s.id=f.rowid JOIN episodes e ON e.id=s.episode_id {join} "
                f"WHERE segments_fts MATCH ? {'AND ' + ' AND '.join(where) if where else ''} "
-               f"ORDER BY score LIMIT ? OFFSET ?")
-        params = [fts] + params + [limit, offset]
+               f"ORDER BY {order} LIMIT ? OFFSET ?")
+        params = join_params + [fts] + params + [limit, offset]
     else:
-        sql = (f"{base_select}, NULL AS score FROM segments s JOIN episodes e ON e.id=s.episode_id "
+        sql = (f"{base_select}, NULL AS score FROM segments s JOIN episodes e ON e.id=s.episode_id {join} "
                f"{'WHERE ' + ' AND '.join(where) if where else ''} "
-               f"ORDER BY s.final_score DESC NULLS LAST, s.intensity DESC NULLS LAST, s.episode_id, s.rank LIMIT ? OFFSET ?")
-        params = params + [limit, offset]
+               f"ORDER BY {order} LIMIT ? OFFSET ?")
+        params = join_params + params + [limit, offset]
     return [dict(r) for r in conn.execute(sql, params).fetchall()]
 
 

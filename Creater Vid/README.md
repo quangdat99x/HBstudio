@@ -19,12 +19,13 @@ Phim tài liệu theo quy trình 7 bước, mỗi bước do Claude Code (chạy
 6. **Dựng & render**: engine Remotion + three.js (không gian 3D nhiều lớp, hiệu ứng lửa/khói thật), QA, MP4.
 7. **Metadata YouTube**: từ khóa, tiêu đề, mô tả có chương, thẻ, hashtag, phụ đề .srt, thumbnail.
 
-## Bốn cách dựng hình (chọn cho từng dự án)
+## Năm cách dựng hình (chọn cho từng dự án)
 
 - **Ghép lớp** (mặc định, cách cũ): nhân vật vẽ trên nền xám, tách nền trên máy, ghép lên các tấm nền vẽ trong không gian 3D của engine. Nhân vật cử động được (rig), nhưng ánh sáng giữa nhân vật và nền dễ lệch.
 - **Ảnh liền khối → 3D** (ô "Cách mới" khi tạo dự án hoặc trong Thông tin dự án): mỗi cảnh dựng lại là một ảnh hoàn chỉnh có nhân vật (GPT Image + ảnh gốc nhân vật làm tham chiếu), rồi `parallax/` biến ảnh thành clip camera 3D trên GPU của máy: Depth Anything V2 ước lượng độ sâu → tách lớp ở mép đứt gãy độ sâu, vá nền phía sau → camera orbit / push-in / crane… Ánh sáng, bóng, phối cảnh thống nhất; nhân vật không cử động riêng. Chi tiết ở bộ quy tắc mục 4.9.
 - **Xếp lớp: GPT vẽ từng lớp → camera 3D** (mới): mỗi cảnh chia 2–4 lớp theo độ sâu (nhân vật cùng lớp với mặt đất họ đứng), GPT vẽ riêng từng lớp (`staged/layerkit.py`: lớp xa vẽ kín khung, lớp trước vẽ trên nền xám rồi `staged/greykey.py` cắt đúng phần xám), engine xếp lớp ở đúng khoảng cách và đi camera thật (`engine/src/staged/LayerScene.tsx`). Hiệu ứng code chỉ là đề xuất trong bảng cảnh, chờ bạn duyệt. Chi tiết ở bộ quy tắc mục 4.10.
 - **Hồ sơ tư liệu thật** (mới, `pipeline: dossier`): phim dựng từ ảnh, trang tài liệu, footage **thật** như vật chứng trong hồ sơ. Ảnh in có viền đáp xuống bàn đúng lúc lời dẫn gọi tên; trang báo/Wikipedia có highlight quét theo đúng chữ đang đọc (`engine/scripts/pagecap.mjs` chụp trang và đo toạ độ cụm từ); bảng điều tra nối dây đỏ; footage cũ trong khung phim 8mm; logo tổ chức thành khối 3D; con dấu trạng thái kiểm chứng. Kịch bản có hai khung kể mới: *hồ sơ vụ việc* (các vụ song song, leo thang) và *đường hang thỏ* (chuỗi mắt xích người). AI chỉ tái hiện cảnh không thể có ảnh (bằng cách xếp lớp). Engine `engine/src/dossier`, video mẫu `engine/out/showcase/dossier_showcase.mp4`, chi tiết ở bộ quy tắc mục 4.11.
+- **Mô phỏng sự việc** (mới, `pipeline: recon`): dựng lại một vụ án, sự kiện lịch sử, biến cố trong truyện hay Kinh Thánh. Bước 1 lập **hồ sơ sự việc** từ tài liệu gốc (`1_script/dossier.json`: dòng thời gian, người, nơi chốn, điểm tranh cãi; mỗi dữ kiện mức A có tài liệu / B suy luận / C minh họa), kịch bản chỉ viết từ hồ sơ và có một lượt agent độc lập soát lại; video của kênh khác không là nguồn dữ kiện. Hình: người nộm không mặt trong bối cảnh 3D dựng bằng script Blender (`recon/reconkit.py`, mẫu `recon/example_street.py`, Blender chạy ngầm, Cycles trên GPU) cho cảnh cận, **sơ đồ hiện trường 3D** vẽ bằng three.js ngay trong engine (`engine/src/plan3d`, video mẫu `engine/out/showcase/plan3d_showcase.mp4`, render nhanh gấp ~30 lần Blender) cho cảnh «ai ở đâu, đi đường nào», xen ảnh AI + camera 3D cho cảnh không khí và đồ họa code; mỗi cảnh hiện nhãn mức. Cần Blender trên máy (Cài đặt → Công cụ trên máy, để trống thì app tự tìm). Chi tiết ở bộ quy tắc mục 4.12.
 
 Chọn ở ô **Cách dựng hình** khi tạo dự án, trong **Thông tin** dự án, hoặc mặc định ở Cài đặt.
 
@@ -75,6 +76,9 @@ parallax/               ảnh tĩnh → clip camera 3D (chạy bằng Python c�
   tg.py                 Telegram API bằng tài khoản của bạn (Telethon, chạy bằng .venv): đăng nhập, tải video lớn
   news.py               mục Tin tức: chủ đề, nguồn, tin, luồng tự cập nhật, gộp tin cùng sự kiện, tạo dự án từ tin
   news_fetch.py         tải và đọc RSS/Atom, kênh Telegram công khai, Bing/Google News, toàn văn bài báo (chỉ thư viện chuẩn)
+recon/                  bộ kit Blender của cách dựng Mô phỏng sự việc (chạy bằng Python của Blender, không cần thư viện ngoài)
+  reconkit.py           vật liệu, nhà, đường, cây, xe, người nộm biết đi, đèn, camera, render ảnh thử / khung / MP4
+  example_street.py     mẫu: một con phố, năm cảnh; file cảnh của dự án chép từ đây vào film/blender/
 engine/                 Remotion + three.js (ENGINE.md là cẩm nang), node_modules không commit
 RULEBOOK.doc.seed.md    bộ quy tắc phim tài liệu bản đầu; bản làm việc ở <thư mục dự án>\RULEBOOK.doc.md
 RULEBOOK.news.seed.md   bộ quy tắc video tin tức bản đầu; bản làm việc ở <thư mục dự án>\RULEBOOK.news.md

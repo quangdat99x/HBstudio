@@ -1,0 +1,7 @@
+# Canh Bản Quyền YouTube (copyright-guard): chạy bằng Python của Tool Manager, không cần .venv.
+flask>=3.1.3
+requests>=2.34.2
+# websockets.sync.client (nối cổng DevTools của profile GPM) có từ bản 13
+websockets>=17.3
+# Tùy chọn, chỉ khi chạy riêng bằng `pythonw app.py` để có cửa sổ riêng; trong Tool Manager không cần
+pywebview>=6.2

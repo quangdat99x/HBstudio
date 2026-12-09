@@ -31,6 +31,8 @@ Youtube Dowloader/download_queue.json
 Youtube Dowloader/.ytdlp_update_check
 Creater Vid/engine/out/
 news-digest/state.json
+copyright-guard/data/
+4g-proxy/data/
 
 # ---- cài đặt riêng từng máy: <tên>.local.json đè lên file chung cùng tên (cpu_budget, voice-dub/settings,
 #      news-digest/config). File chung trên GitHub chỉ là mặc định; muốn máy này khác thì sửa bản .local.json

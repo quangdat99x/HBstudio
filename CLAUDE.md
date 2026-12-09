@@ -1,4 +1,4 @@
-# C:\Tool — quy tắc khi sửa code bộ tool
+# Bộ tool — quy tắc khi sửa code bộ tool
 
 Code đi qua Git tới các máy khác; Python, `.venv`, model, ffmpeg thì không. Mọi thay đổi phải chạy được trên máy phụ.
 Đọc [THU-VIEN.md](THU-VIEN.md) trước khi sửa chỗ gọi subprocess Python hoặc thêm thư viện; [DONG-BO.md](DONG-BO.md)

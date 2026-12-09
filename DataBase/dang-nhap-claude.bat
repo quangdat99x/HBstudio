@@ -8,15 +8,16 @@ if not exist "%CLAUDE_EXE%" (
     exit /b 1
 )
 echo ============================================================
-echo  Claude Code se mo ngay ben duoi. Khi thay dau nhac cua Claude:
-echo    1. Go:  /login   roi Enter
-echo    2. Trinh duyet mo ra, dang nhap tai khoan Claude dang dung
-echo    3. Quay lai cua so nay, go:  /exit  de thoat
-echo  Sau do mo Ho Bao Studio, trang Cai dat se bao "co token".
+echo  Trinh duyet se mo trang dang nhap Claude.
+echo  Dang nhap tai khoan Claude dang dung. Neu trang hien ma,
+echo  dan ma vao cua so nay roi Enter.
+echo  (Hoac bam nut "Dang nhap lai Claude" trong Studio / Creater Vid.)
 echo ============================================================
 echo.
 cd /d "%USERPROFILE%"
-"%CLAUDE_EXE%"
+"%CLAUDE_EXE%" auth login
 echo.
-echo Da thoat Claude. Bam phim bat ky de dong cua so.
+"%CLAUDE_EXE%" auth status
+echo.
+echo Bam phim bat ky de dong cua so.
 pause >nul

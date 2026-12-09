@@ -225,7 +225,11 @@ CREATE TABLE IF NOT EXISTS guests (
   updated_at  TEXT,
   yt_trend    REAL,                        -- YouTube search interest from Google Trends, anchor term = 100 (yt_trends.py)
   yt_trend_note TEXT,                      -- scale it was measured on (anchor · region · period)
-  yt_trend_at TEXT
+  yt_trend_at TEXT,
+  photo_url   TEXT,                        -- hover-card photo link (guest_photos.py)
+  photo_source TEXT,                       -- wiki | youtube | manual (manual is never replaced)
+  photo_note  TEXT,                        -- JSON {"desc", "page"} of the Wikipedia match
+  photo_at    TEXT
 );
 
 -- pipeline

@@ -66,9 +66,23 @@
       <button class="btn btn-small btn-ghost" onclick="toggleAll(false)">Thu gọn</button>
     </div>
   </div>
+  <div class="card-body row gap wrap small sort-bar">
+    <span class="muted">Sắp xếp:</span>
+    <button class="btn btn-tiny seg-sort" data-sort="rank" onclick="sortSegs('rank')" title="thứ tự trong cutlist (số # của file clip), như trước giờ">Thứ tự cutlist</button>
+    <button class="btn btn-tiny seg-sort" data-sort="score" onclick="sortSegs('score')" title="score cao nhất lên đầu">Score</button>
+    <button class="btn btn-tiny seg-sort" data-sort="kw" onclick="sortSegs('kw')" title="keyword hạt nhân được tìm nhiều nhất lên đầu; đoạn chưa đo xuống cuối">🔎 Lượng tìm kiếm</button>
+    <span class="muted">·</span>
+    {% if kw %}
+    {% if kw.measured < kw.total %}<button class="btn btn-tiny btn-primary js-kw" onclick="measureKw({episode_id:'{{ ep.id }}'})">Đo lượng tìm kiếm ({{ kw.total - kw.measured }})</button>{% endif %}
+    {% if kw.measured %}<button class="btn btn-tiny btn-ghost js-kw" onclick="measureKw({episode_id:'{{ ep.id }}', force:true})">Đo lại</button>{% endif %}
+    <span class="muted" id="kw-status">đã đo {{ kw.measured }}/{{ kw.total }} keyword · nguồn {{ 'vidIQ' if kw.source == 'vidiq' else 'Google Trends (keyword dài thường ra ≈0)' }} · <a href="/settings#kw-volume">đổi nguồn</a></span>
+    {% else %}<span class="muted">bấm Stop rồi Start Hổ Báo Studio trong Tool Manager để dùng phần đo lượng tìm kiếm</span>{% endif %}
+  </div>
+  <div id="seg-list">
   {% for s in segments %}
   {% set a = s.analysis or {} %}
-  <details class="segment {{ 'is-hook' if s.kind == 'hook' else '' }}" id="seg-{{ s.id }}">
+  <details class="segment {{ 'is-hook' if s.kind == 'hook' else '' }}" id="seg-{{ s.id }}" data-ord="{{ loop.index }}"
+    data-score="{{ s.final_score if s.final_score is not none }}" data-kw="{{ s.kw.value if s.kw }}">
     <summary>
       <span class="rank"><input type="checkbox" class="seg-pick" value="{{ s.id }}" title="chọn để cắt, zoom hoặc xoá"
         data-label="#{{ s.rank or '–' }} {{ s.title }}" onclick="event.stopPropagation()" onchange="onPick()">#{{ s.rank or '–' }}</span>
@@ -78,6 +92,7 @@
         {% if s.intensity %}<span class="pill">i{{ s.intensity }}</span>{% endif %}
         {% if s.final_score %}<span class="pill">score {{ s.final_score }}</span>{% endif %}
         {% if s.core_keyword %}<span class="pill kw">{{ s.core_keyword }}{% if s.keyword_reach %} · {{ s.keyword_reach }}{% endif %}</span>{% endif %}
+        {% if s.kw %}<span class="pill kw-vol" title="{{ s.kw.title }}">🔎 {{ s.kw.label }}</span>{% endif %}
         {% if s.title_done %}<span class="pill ok" title="đã có title">📝 title</span>
         {% elif s.title_run and s.title_run.status in ('queued', 'running') %}<span class="pill" title="đang viết title">⏳ title</span>{% endif %}
         <span class="badge st-{{ s.status }}">{{ s.status }}</span>
@@ -207,6 +222,7 @@
     </div>
   </details>
   {% endfor %}
+  </div>
 </section>
 
 <dialog id="doc-dialog" class="modal">
@@ -278,6 +294,18 @@
 {% endblock %}
 {% block scripts %}
 <script>
+// order of the highlight list: only what is shown here, # numbers and the cutlist stay as they are
+function sortSegs(by, keep){
+  const list=document.getElementById('seg-list'), num=v=>v===''||v===undefined? -Infinity : +v;
+  const ord=(a,b)=>a.dataset.ord-b.dataset.ord, desc=k=>(a,b)=>{ const x=num(a.dataset[k]), y=num(b.dataset[k]); return x===y? 0 : (y>x? 1 : -1); };
+  const cmp={rank: ord, score: (a,b)=>desc('score')(a,b)||ord(a,b), kw: (a,b)=>desc('kw')(a,b)||desc('score')(a,b)||ord(a,b)}[by];
+  [...list.children].sort(cmp).forEach(e=>list.append(e));
+  document.querySelectorAll('.seg-sort').forEach(b=>b.classList.toggle('btn-primary', b.dataset.sort===by));
+  if(!keep) try{ localStorage.setItem('studio.segSort', by); }catch(e){}
+}
+(()=>{ let by=''; try{ by=localStorage.getItem('studio.segSort'); }catch(e){}
+  sortSegs(['score','kw'].includes(by)? by : 'rank', true); })();
+resumeKw();
 function preview(path, btn){ const box=btn.closest('.segment-body').querySelector('.preview');
   box.innerHTML='<video controls preload="metadata" src="/media?path='+encodeURIComponent(path)+'"></video>'; }
 function toggleAll(open){ document.querySelectorAll('details.segment').forEach(d=>d.open=open); }

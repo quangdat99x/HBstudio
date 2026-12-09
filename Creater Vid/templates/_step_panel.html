@@ -53,6 +53,7 @@
     {% if v.script_md %}<button class="btn btn-small tab-btn" data-tab="t-script" onclick="showTab('t-script')">Kịch bản</button>{% endif %}
     {% if v.beats %}<button class="btn btn-small tab-btn" data-tab="t-beats" onclick="showTab('t-beats')">Beats ({{ v.beats|length }} · {{ v.total }})</button>{% endif %}
     {% if v.sources %}<button class="btn btn-small tab-btn" data-tab="t-src" onclick="showTab('t-src')">Nguồn ({{ v.sources|length }})</button>{% endif %}
+    {% if v.dossier %}<button class="btn btn-small tab-btn" data-tab="t-dossier" onclick="showTab('t-dossier')">Hồ sơ sự việc ({{ v.dossier.facts|length }})</button>{% endif %}
     {% if v.research_md %}<button class="btn btn-small tab-btn" data-tab="t-research" onclick="showTab('t-research')">Nghiên cứu</button>{% endif %}
   </div>
   {% if v.script_md %}<div class="tab-pane md scroll box" id="t-script">
@@ -79,6 +80,32 @@
     <table class="table"><tbody>{% for c in v.claims %}<tr>
       <td><span class="pill {{ 'ok' if c.status == 'verified' else ('err' if c.status == 'disputed' else 'warn') }}">{{ c.status }}</span></td>
       <td>{{ c.text }}<div class="small muted">{{ (c.sources or [])|join(', ') }}{% if c.note %} · {{ c.note }}{% endif %}</div></td></tr>{% endfor %}</tbody></table>{% endif %}
+  </div>{% endif %}
+  {% if v.dossier %}<div class="tab-pane scroll" id="t-dossier" hidden>
+    {% if v.dossier.question %}<p><b>Câu hỏi trung tâm:</b> {{ v.dossier.question }}</p>{% endif %}
+    <div class="small muted">Mức: <span class="pill ok">A</span> có tài liệu · <span class="pill warn">B</span> suy luận hợp lý · <span class="pill gray">C</span> dựng thêm để minh họa. Nhãn trên hình của mỗi cảnh đi theo mức này.</div>
+    <table class="table"><thead><tr><th>ID</th><th>Mức</th><th>Lúc · nơi</th><th>Dữ kiện</th></tr></thead><tbody>
+    {% for f in v.dossier.facts %}<tr><td class="mono">{{ f.id }}</td>
+      <td><span class="pill {{ 'ok' if f.level == 'A' else ('warn' if f.level == 'B' else 'gray') }}">{{ f.level or '?' }}</span></td>
+      <td class="small nowrap">{{ f.when or '' }}<div class="muted">{{ f.where or '' }}</div></td>
+      <td>{{ f.what }}{% if f.quote %}<div class="small" style="color:#fde68a">“{{ f.quote }}”</div>{% endif %}
+        <div class="small muted">{{ (f.who or [])|join(', ') }}{% if f.sources %} · nguồn {{ f.sources|join(', ') }}{% endif %}{% if f.note %} · {{ f.note }}{% endif %}</div></td></tr>{% endfor %}
+    </tbody></table>
+    {% if v.dossier.people %}<div class="section-title">Người</div>
+    <table class="table"><tbody>{% for x in v.dossier.people %}<tr><td class="mono">{{ x.id }}</td><td>{{ x.name }}<div class="small muted">{{ x.role or '' }}{% if x.status %} · {{ x.status }}{% endif %}</div></td>
+      <td class="small">{% if x.nameable is sameas false %}<span class="pill warn">không nêu tên</span>{% endif %} {{ x.note or '' }}</td></tr>{% endfor %}</tbody></table>{% endif %}
+    {% if v.dossier.places %}<div class="section-title">Nơi chốn</div>
+    <table class="table"><tbody>{% for x in v.dossier.places %}<tr><td class="mono">{{ x.id }}</td><td>{{ x.name }}<div class="small muted">{{ x.layout or '' }}</div></td>
+      <td class="small">{{ x.time_light or '' }}</td></tr>{% endfor %}</tbody></table>{% endif %}
+    {% if v.dossier.disputes %}<div class="section-title">Điểm tranh cãi</div>
+    <table class="table"><tbody>{% for x in v.dossier.disputes %}<tr><td class="mono">{{ x.id }}</td><td>{{ x.text }}
+      {% for side in x.sides or [] %}<div class="small muted">· {{ side.claim }}{% if side.sources %} ({{ side.sources|join(', ') }}){% endif %}</div>{% endfor %}</td></tr>{% endfor %}</tbody></table>{% endif %}
+    {% if v.dossier.unknowns %}<div class="section-title">Điều chưa biết</div><ul class="small">{% for x in v.dossier.unknowns %}<li>{{ x }}</li>{% endfor %}</ul>{% endif %}
+    {% if v.dossier.risks %}<div class="section-title">Rủi ro</div><ul class="small">{% for k, x in v.dossier.risks.items() %}{% if x %}<li><b>{{ k }}</b>: {{ x }}</li>{% endif %}{% endfor %}</ul>{% endif %}
+    <div class="section-title">Lượt soát độc lập</div>
+    {% if v.dossier.review %}<div class="small">{{ v.dossier.review.by or 'agent' }} · đã soát {{ v.dossier.review.checked or 0 }} câu · {{ (v.dossier.review.problems or [])|length }} điểm cần sửa</div>
+      {% for x in v.dossier.review.problems or [] %}<div class="small muted">· {{ x.beat }}: {{ x.text }}{% if x.fix %} → {{ x.fix }}{% endif %}{% if x.fixed %} <span class="pill ok">đã sửa</span>{% endif %}</div>{% endfor %}
+    {% else %}<div class="small warn">Chưa có lượt soát độc lập.</div>{% endif %}
   </div>{% endif %}
   {% if v.research_md %}<div class="tab-pane md scroll box" id="t-research" hidden>{{ v.research_md|md|safe }}</div>{% endif %}
   {% endif %}

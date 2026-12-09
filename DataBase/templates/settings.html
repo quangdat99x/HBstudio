@@ -43,7 +43,8 @@
       <datalist id="sfx-list">{% for f in sfx_files %}<option value="{{ f }}">{% endfor %}</datalist></label>
   </div></section>
 <section class="card"><div class="card-header"><h2>Claude Code headless</h2>
-    <span class="small {{ 'ok' if claude.installed and (claude.token or claude.logged_in) else 'error' }}">{{ 'CLI: ' + claude.version if claude.installed else 'Chưa cài Claude CLI' }} · {{ 'có token' if claude.token else ('đã đăng nhập' if claude.logged_in else 'CHƯA đăng nhập: nhấn đúp E:\\Tool\\DataBase\\dang-nhap-claude.bat rồi gõ /login') }}</span></div>
+    <span class="row gap"><span class="small {{ 'ok' if claude.installed and (claude.token or claude.logged_in) else 'error' }}">{{ 'CLI: ' + claude.version if claude.installed else 'Chưa cài Claude CLI' }} · <span data-claude-auth>{{ 'có token' if claude.token else (('đã đăng nhập' + (' · ' + claude.email if claude.email else '')) if claude.logged_in else 'CHƯA đăng nhập (' + (claude.auth_reason or 'bị đăng xuất') + ')') }}</span></span>
+    {% if claude.installed %}<button type="button" class="btn btn-small {{ 'btn-primary' if not (claude.token or claude.logged_in) else '' }}" onclick="claudeLogin(this)" title="Mở cửa sổ claude auth login trên máy này">Đăng nhập lại Claude</button>{% endif %}</span></div>
   <div class="card-body">
     <p class="small muted">Model để trống = model mặc định của Claude Code cho tài khoản bạn, giống lúc mở Claude Code mà không chọn gì. Gõ bí danh <code>fable</code>, <code>opus</code>, <code>sonnet</code>, <code>haiku</code> hoặc tên đầy đủ như <code>claude-opus-5</code>. Effort giống lệnh /effort trong Claude Code. Bấm "Kiểm tra" để chạy một lượt nhỏ và xem model thực tế trả lời.</p>
     <datalist id="model-options">
@@ -110,6 +111,42 @@
       <label>Gemini base URL (key mua ngoài)
         <input class="input" name="gemini_base_url" value="{{ s.gemini_base_url }}" placeholder="trống = gọi thẳng Google · key sk-… thì điền https://…/v1 của bên bán"></label>
     </div>
+  </div></section>
+<section class="card" id="elevenlabs"><div class="card-header"><h2>ElevenLabs của Studio</h2>
+    <span class="small {{ 'ok' if el_configured else 'muted' }}">{{ 'đang dùng key riêng của Studio' if el_configured else 'chưa có key riêng: đang dùng chung key của Creater Vid' }}</span></div>
+  <div class="card-body">
+    <p class="small">Key này chỉ dùng cho Studio: lời dẫn Video tổng hợp, câu nối Phim tài liệu bổ sung, sound effect Nối hook. Creater Vid vẫn dùng key của nó, hết credit bên này không ảnh hưởng bên kia. Để trống thì Studio dùng chung key của Creater như trước. Giọng đọc vẫn là giọng tiếng Anh của Creater (hoặc Voice ID dưới đây); giọng thư viện chưa có trong tài khoản mới sẽ được tự thêm.</p>
+    <div class="grid3">
+      <label>ElevenLabs API key (Studio)
+        <input class="input" type="password" name="studio_elevenlabs_api_key" value="" autocomplete="off"
+               placeholder="{{ 'đã có key, để trống nếu không đổi' if el_configured else 'dán key sk_… vào đây' }}"></label>
+      <label>Địa chỉ API (key mua ngoài)
+        <input class="input" name="studio_elevenlabs_base_url" value="{{ s.studio_elevenlabs_base_url }}" placeholder="trống = https://api.elevenlabs.io"></label>
+      <label>Voice ID lời dẫn (trống = giọng tiếng Anh của Creater)
+        <input class="input" name="compile_voice_id" value="{{ s.compile_voice_id }}" placeholder="vd: JBFqnCBsd6RMkjVDRZzb"></label>
+    </div>
+    <div class="row gap" style="margin-top:6px">
+      <button type="button" class="btn btn-small" onclick="checkEleven()">Kiểm tra key &amp; credit còn lại</button>
+      {% if el_configured %}<label class="small row gap"><input type="checkbox" onchange="clearElKey(this)"> xoá key riêng (quay về key Creater)</label>{% endif %}
+      <span id="el-result" class="small muted"></span></div>
+    <p class="small muted">Dán key rồi bấm Kiểm tra: key hợp lệ thì Studio tự lưu luôn (hoặc bấm Lưu cài đặt ở cuối trang).</p>
+  </div></section>
+<section class="card" id="kw-volume"><div class="card-header"><h2>Lượng tìm kiếm keyword</h2>
+    <span class="small {{ 'ok' if vidiq_configured else 'muted' }}">{{ 'đã có key vidIQ' if vidiq_configured else 'chưa có key vidIQ' }}</span></div>
+  <div class="card-body">
+    <p class="small">Dùng để sắp xếp highlight theo lượng tìm kiếm của keyword hạt nhân (trang Tập và trang Tìm kiếm). <b>vidIQ</b> cho số lượt tìm mỗi tháng, tốn khoảng 5 credit vidIQ cho mỗi keyword, mỗi keyword chỉ đo một lần; không tốn token Claude. <b>Google Trends</b> miễn phí nhưng keyword dài, ít người tìm thường ra ≈0.</p>
+    <div class="grid2">
+      <label>Nguồn đo
+        <select class="input" name="kw_source">{% for v, n in [('auto', 'tự động: có key vidIQ thì vidIQ, không thì Google Trends'), ('vidiq', 'vidIQ'), ('trends', 'Google Trends')] %}<option value="{{ v }}" {{ 'selected' if s.kw_source == v }}>{{ n }}</option>{% endfor %}</select></label>
+      <label>vidIQ API key
+        <input class="input" type="password" name="vidiq_api_key" value="" autocomplete="off"
+               placeholder="{{ 'đã có key, để trống nếu không đổi' if vidiq_configured else 'tạo ở app.vidiq.com/account/settings/mcp rồi dán vào đây' }}"></label>
+    </div>
+    <div class="row gap" style="margin-top:6px">
+      <button type="button" class="btn btn-small" onclick="checkVidiq()">Kiểm tra key &amp; credit còn lại</button>
+      {% if vidiq_configured %}<label class="small row gap"><input type="checkbox" onchange="clearVidiq(this)"> xoá key vidIQ</label>{% endif %}
+      <span id="vq-result" class="small muted"></span></div>
+    <p class="small muted">Dán key rồi bấm Kiểm tra: key hợp lệ thì Studio tự lưu luôn.</p>
   </div></section>
 <section class="card" id="google-translate"><div class="card-header"><h2>Google Dịch khi bôi đen</h2>
     <span class="small {{ 'ok' if gt_configured else 'muted' }}">{{ 'đã có API key, dịch ngay trong Studio' if gt_configured else 'chưa có API key: nút Dịch sẽ mở trang Google Dịch trên trình duyệt' }}</span></div>
@@ -242,6 +279,36 @@ document.querySelector('form[action="/settings"]').addEventListener('submit', fu
   if(!h){ h=document.createElement('input'); h.type='hidden'; h.name='_changed'; this.appendChild(h); }
   h.value=changed.join(',');
 });
+async function checkEleven(){
+  const out=document.getElementById('el-result'); out.textContent='Đang hỏi ElevenLabs…';
+  const key=document.querySelector('[name=studio_elevenlabs_api_key]').value.trim();
+  const base=document.querySelector('[name=studio_elevenlabs_base_url]').value.trim();
+  const r=await api('/api/elevenlabs/check', key ? {key, base_url:base} : {});
+  if(!r.ok){ out.textContent='✕ '+(r.error||'lỗi'); return; }
+  if(r.saved){ const k=document.querySelector('[name=studio_elevenlabs_api_key]'); k.value=''; k.defaultValue='';
+    k.placeholder='đã có key, để trống nếu không đổi';
+    const b=document.querySelector('[name=studio_elevenlabs_base_url]'); b.defaultValue=b.value; }
+  out.textContent = r.left==null ? ('✓ key hợp lệ · '+(r.tier||'')) :
+    ('✓ gói '+(r.tier||'?')+' · còn '+r.left.toLocaleString()+' / '+r.limit.toLocaleString()+' ký tự'+(r.reset?' · làm mới '+r.reset:''));
+  if(r.saved) out.textContent+=' · đã lưu key cho Studio';
+}
+async function clearElKey(cb){
+  if(!cb.checked) return;
+  if(!confirm('Xoá key ElevenLabs riêng của Studio? Studio sẽ quay về dùng chung key của Creater Vid.')){ cb.checked=false; return; }
+  const r=await api('/api/elevenlabs/clear',{}); if(r.error){ toast(r.error); return; } location.reload();
+}
+async function checkVidiq(){
+  const out=document.getElementById('vq-result'), k=document.querySelector('[name=vidiq_api_key]'); out.textContent='Đang hỏi vidIQ…';
+  const r=await api('/api/vidiq/check', {key: k.value.trim()});
+  if(!r.ok){ out.textContent='✕ '+(r.error||'lỗi'); return; }
+  if(r.saved){ k.value=''; k.defaultValue=''; k.placeholder='đã có key, để trống nếu không đổi'; }
+  out.textContent='✓ key hợp lệ'+(r.left==null?'':' · còn '+r.left.toLocaleString()+' credit, đo được khoảng '+r.keywords.toLocaleString()+' keyword')+(r.saved?' · đã lưu key':'');
+}
+async function clearVidiq(cb){
+  if(!cb.checked) return;
+  if(!confirm('Xoá key vidIQ khỏi Studio? Số đã đo vẫn giữ.')){ cb.checked=false; return; }
+  const r=await api('/api/vidiq/clear',{}); if(r.error){ toast(r.error); return; } location.reload();
+}
 async function testTranslate(){
   const out=document.getElementById('gt-result'); out.textContent='Đang dịch "The oldest structure in the world"…';
   const r=await api('/api/translate',{text:'The oldest structure in the world'});

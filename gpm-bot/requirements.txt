@@ -1,0 +1,10 @@
+playwright>=1.48
+requests>=2.31
+PyYAML>=6.0
+Flask>=3.0
+werkzeug>=3.0  # đi kèm Flask; webui.py import trực tiếp make_server
+anthropic>=1.0
+openai>=1.40
+# Tùy chọn, chỉ cần khi dùng sheets.mode: api
+# gspread>=6.0
+pywebview>=5.0

@@ -6,6 +6,7 @@ through `db.get_setting()`, which falls back to these defaults.
 from __future__ import annotations
 
 import os
+import shutil
 from pathlib import Path
 
 BASE_DIR = Path(__file__).resolve().parent.parent          # <Tool>\Creater Vid
@@ -24,6 +25,7 @@ KINDS = {
 GEN_PY = BASE_DIR / "gen.py"                                 # asset generator headless turns run (ElevenLabs, fal.ai)
 PARALLAX_PY = BASE_DIR / "parallax" / "parallax.py"          # still image -> 3D camera clip (depth + layers, local GPU)
 LAYERKIT_PY = BASE_DIR / "staged" / "layerkit.py"            # image model paints each depth layer of a scene separately
+RECON_DIR = BASE_DIR / "recon"                               # Blender kit of the "recon" pipeline (reconkit.py, run by Blender's Python)
 
 PORT = 5010
 
@@ -75,6 +77,20 @@ PYFIND = _load_pyfind()
 WHISPER_MODULES = ("faster_whisper", "ctranslate2", "av")   # what engine/scripts/voice-build.py imports
 
 
+def blender_exe(setting: str | None) -> str | None:
+    """blender.exe for the "recon" pipeline: the `blender_exe` setting, else BLENDER_EXE, PATH, a Blender folder next
+    to the Tool folder, the standard install folder. None when this machine has no Blender."""
+    cands = [(setting or "").strip(), os.environ.get("BLENDER_EXE", ""), shutil.which("blender") or "",
+             str(TOOLS_ROOT.parent / "Blender" / "blender.exe")]
+    for base in (os.environ.get("ProgramFiles"), os.environ.get("ProgramW6432")):
+        if base:
+            cands += sorted((str(x) for x in Path(base).glob("Blender Foundation/Blender*/blender.exe")), reverse=True)
+    for c in cands:
+        if c and Path(c).is_file():
+            return c
+    return None
+
+
 def whisper_python(setting: str | None) -> str | None:
     """Python that runs faster-whisper for the narration: the `whisper_python` setting when that Python really imports
     faster_whisper, else the first Python on this machine that does (_pyfind: C:\\Python314, pythoncore-3.*, PATH).
@@ -110,7 +126,8 @@ DEFAULT_SETTINGS = {
     # how the pictures are made: layered = characters cut out and staged on painted plates (engine 3D);
     # fullframe = one finished image per scene (characters painted in) turned into a 3D camera clip (parallax/);
     # stacked = the image model paints 2-4 depth layers of a scene separately, the engine stacks them (staged/);
-    # dossier = real photos and documents staged as evidence on a desk (engine src/dossier), AI only where no picture can exist
+    # dossier = real photos and documents staged as evidence on a desk (engine src/dossier), AI only where no picture can exist;
+    # recon = an event re-enacted from a fact file: faceless figures in a 3D set built by code in Blender (recon/reconkit.py)
     "pipeline": "layered",
     # generation APIs (gen.py reads the keys; they are never shown to Claude nor sent back to the browser)
     "elevenlabs_api_key": "",
@@ -166,6 +183,7 @@ DEFAULT_SETTINGS = {
     "bgremove_python": str(TOOLS_ROOT / "bgremove" / ".venv" / "Scripts" / "python.exe"),     # torch + BiRefNet: scripts/cutout.py, free
     "whisper_python": "",            # Python with faster-whisper (+ CUDA); empty = pick one that imports it (whisper_python())
     "ffmpeg": "",                    # empty = PATH, then E:\Tool\video-cutter-portable\ffmpeg
+    "blender_exe": "",               # empty = BLENDER_EXE, PATH, <Tool>\..\Blender, Program Files (config.blender_exe())
     # optional source: the Hổ Báo Studio highlight database (read-only, through its CLI)
     "jre_python": str(TOOLS_ROOT / "DataBase" / ".venv" / "Scripts" / "python.exe"),
     "jre_hldb": str(TOOLS_ROOT / "DataBase" / "hldb.py"),
@@ -202,4 +220,5 @@ for _desk, _steps in DESK_STEP_KEYS.items():
         DEFAULT_SETTINGS.setdefault(f"effort_{_desk}_{_step}", "")
 PIPELINES = {"layered": "Ghép lớp (nhân vật tách nền + nền vẽ)", "fullframe": "Ảnh liền khối → 3D",
              "stacked": "Xếp lớp: GPT vẽ từng lớp → camera 3D",
-             "dossier": "Hồ sơ tư liệu: ảnh, tài liệu thật dựng 2.5D"}
+             "dossier": "Hồ sơ tư liệu: ảnh, tài liệu thật dựng 2.5D",
+             "recon": "Mô phỏng sự việc: hồ sơ sự việc → cảnh 3D Blender"}

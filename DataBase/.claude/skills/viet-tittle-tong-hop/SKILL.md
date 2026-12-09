@@ -386,7 +386,7 @@ có `add_image` đặt ảnh vào một hộp. Vì vậy phần cắt phải **b
 1. `frames.py sheet/grab/crop/fill --plan` như skill clip lẻ → `thumb_plan.json`
    (chạy `crop` cho ô phải với `--panel` lấy từ `design_content` thật của
    template, vì geometry ô phải của template đã khác số built-in).
-2. `py -3.14 -X utf8 C:\Tool\jre-thumb\panels.py thumb_plan.json <dir>` →
+2. `py -3.14 -X utf8 ../jre-thumb/panels.py thumb_plan.json <dir>` →
    `left.png`, `right.png`, `center.png` (center đã có viền xanh 12px). Bố cục B:
    `panels.py --tile` cắt từng cảnh rồi `--stack` thành một `center.png`.
 3. `frames.py mock --plan` → xem mock trước.

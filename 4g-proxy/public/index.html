@@ -1,0 +1,459 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>4G Proxy Manager</title>
+<link rel="icon" href="/favicon.ico">
+<style>
+:root{
+  --bg:#f4f5f7; --card:#fff; --ink:#16202e; --mute:#667085; --line:#e4e7ec; --soft:#f1f3f6;
+  --acc:#0b7a5c; --acc-ink:#fff; --acc-soft:#e3f4ee; --warn:#b54708; --warn-soft:#fef0d8;
+  --bad:#b42318; --bad-soft:#fde7e4; --info:#175cd3; --info-soft:#e4eefd; --shadow:0 1px 2px rgba(16,24,40,.06),0 4px 14px rgba(16,24,40,.05);
+}
+@media (prefers-color-scheme:dark){:root{
+  --bg:#0f1319; --card:#181d26; --ink:#e8ecf2; --mute:#94a0b4; --line:#2a313d; --soft:#202733;
+  --acc:#2fbf93; --acc-ink:#062018; --acc-soft:#12332a; --warn:#f5b556; --warn-soft:#3a2c12;
+  --bad:#ff8a7a; --bad-soft:#3d1c18; --info:#7fb0ff; --info-soft:#17284a; --shadow:0 1px 2px rgba(0,0,0,.4);
+}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.45 "Segoe UI",system-ui,sans-serif}
+button,input,select,textarea{font:inherit;color:inherit}
+.wrap{max-width:1240px;margin:0 auto;padding:18px 20px 60px}
+header{display:flex;align-items:center;gap:12px;margin-bottom:18px}
+header h1{font-size:19px;margin:0;font-weight:650;letter-spacing:-.01em}
+.logo{width:34px;height:34px;border-radius:9px;background:var(--acc);color:var(--acc-ink);display:grid;place-items:center;font-weight:700;font-size:13px}
+.sp{flex:1}
+h2{font-size:15px;margin:26px 0 10px;font-weight:650;display:flex;align-items:center;gap:8px}
+h2 small{font-weight:400;color:var(--mute);font-size:13px}
+.btn{border:1px solid var(--line);background:var(--card);border-radius:8px;padding:7px 12px;cursor:pointer;white-space:nowrap}
+.btn:hover{background:var(--soft)}
+.btn:disabled{opacity:.55;cursor:not-allowed}
+.btn.pri{background:var(--acc);border-color:var(--acc);color:var(--acc-ink);font-weight:600}
+.btn.pri:hover{filter:brightness(1.07)}
+.btn.sm{padding:4px 9px;font-size:13px;border-radius:7px}
+.btn.ghost{border-color:transparent;background:transparent;color:var(--mute)}
+.btn.ghost:hover{background:var(--soft);color:var(--ink)}
+.btn.danger{color:var(--bad)}
+.pill{display:inline-flex;align-items:center;gap:6px;border-radius:99px;padding:3px 10px;font-size:12.5px;font-weight:600;background:var(--soft);color:var(--mute)}
+.pill i{width:7px;height:7px;border-radius:50%;background:currentColor}
+.pill.ok{background:var(--acc-soft);color:var(--acc)}
+.pill.warn{background:var(--warn-soft);color:var(--warn)}
+.pill.bad{background:var(--bad-soft);color:var(--bad)}
+.pill.info{background:var(--info-soft);color:var(--info)}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(350px,1fr));gap:14px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;box-shadow:var(--shadow)}
+.card .top{display:flex;align-items:center;gap:8px;margin-bottom:10px}
+.card .top b{font-size:15px}
+.ip{font:600 27px/1.1 "Cascadia Mono",Consolas,monospace;letter-spacing:-.02em;margin:4px 0 2px;word-break:break-all}
+.ip.dim{color:var(--mute);font-size:18px;font-family:inherit;font-weight:500}
+.meta{color:var(--mute);font-size:13px}
+.row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.stats{display:flex;gap:18px;margin:12px 0;padding:10px 0;border-top:1px solid var(--line);border-bottom:1px solid var(--line)}
+.stats div{font-size:12.5px;color:var(--mute)}
+.stats b{display:block;font-size:16px;color:var(--ink);font-weight:650}
+.bars{display:inline-flex;align-items:flex-end;gap:2px;height:13px;vertical-align:-1px}
+.bars s{width:3px;background:var(--line);border-radius:1px}
+.bars s.on{background:var(--acc)}
+.note{border-radius:9px;padding:8px 10px;font-size:13px;margin-top:10px;display:flex;gap:8px;align-items:center;justify-content:space-between}
+.note.warn{background:var(--warn-soft);color:var(--warn)}
+.note.bad{background:var(--bad-soft);color:var(--bad)}
+.note.ok{background:var(--acc-soft);color:var(--acc)}
+.auto{display:flex;align-items:center;gap:8px;margin-top:12px;font-size:13px;flex-wrap:wrap}
+.auto input[type=number]{width:62px}
+input[type=text],input[type=number],input[type=password],input[type=search],select,textarea{border:1px solid var(--line);background:var(--card);border-radius:8px;padding:6px 9px;outline:none}
+input:focus,select:focus,textarea:focus{border-color:var(--acc)}
+.sw{position:relative;width:34px;height:20px;flex:none}
+.sw input{opacity:0;position:absolute;inset:0;margin:0;cursor:pointer;z-index:1}
+.sw span{position:absolute;inset:0;background:var(--line);border-radius:99px;transition:.15s}
+.sw span:after{content:"";position:absolute;left:2px;top:2px;width:16px;height:16px;border-radius:50%;background:#fff;transition:.15s}
+.sw input:checked+span{background:var(--acc)}
+.sw input:checked+span:after{left:16px}
+.spin{width:14px;height:14px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;display:inline-block;animation:r .7s linear infinite;vertical-align:-2px}
+@keyframes r{to{transform:rotate(360deg)}}
+.empty{border:1.5px dashed var(--line);border-radius:14px;padding:22px;color:var(--mute);background:transparent;box-shadow:none}
+.empty b{color:var(--ink)}
+.adp{display:flex;align-items:center;gap:10px;padding:9px 0;border-top:1px solid var(--line)}
+.adp:first-of-type{border-top:0}
+.toolbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px}
+.toolbar input[type=search]{width:240px}
+.bulk{position:sticky;top:8px;z-index:5;background:var(--ink);color:var(--bg);border-radius:11px;padding:8px 12px;display:flex;gap:10px;align-items:center;margin-bottom:10px;flex-wrap:wrap}
+.bulk select,.bulk .btn{color:var(--ink)}
+.tbl{width:100%;border-collapse:collapse;background:var(--card);border:1px solid var(--line);border-radius:14px;overflow:hidden;box-shadow:var(--shadow)}
+.tblwrap{overflow-x:auto;border-radius:14px}
+th,td{padding:9px 12px;text-align:left;border-bottom:1px solid var(--line);vertical-align:middle}
+th{font-size:12px;text-transform:uppercase;letter-spacing:.04em;color:var(--mute);font-weight:600;background:var(--soft)}
+tr:last-child td{border-bottom:0}
+tbody tr:hover{background:var(--soft)}
+td.mono{font-family:"Cascadia Mono",Consolas,monospace;font-size:12.5px;color:var(--mute)}
+td.nt{color:var(--mute);max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+td.act{text-align:right;white-space:nowrap}
+.modal{position:fixed;inset:0;background:rgba(10,14,20,.5);display:none;place-items:center;z-index:20;padding:16px}
+.modal.on{display:grid}
+.dlg{background:var(--card);border-radius:16px;padding:22px;width:520px;max-width:100%;max-height:92vh;overflow:auto;box-shadow:0 20px 60px rgba(0,0,0,.3)}
+.dlg h3{margin:0 0 4px;font-size:17px}
+.dlg p.sub{margin:0 0 14px;color:var(--mute);font-size:13px}
+.f{margin-bottom:12px}
+.f label{display:block;font-weight:600;font-size:13px;margin-bottom:4px}
+.f small{display:block;color:var(--mute);font-size:12.5px;margin-top:3px}
+.f input[type=text],.f input[type=password],.f input[type=number],.f select,.f textarea{width:100%}
+.f2{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.foot{display:flex;gap:8px;justify-content:flex-end;margin-top:16px}
+#toasts{position:fixed;right:16px;bottom:16px;display:flex;flex-direction:column;gap:8px;z-index:50;max-width:400px}
+.toast{background:var(--ink);color:var(--bg);padding:10px 14px;border-radius:10px;box-shadow:0 8px 24px rgba(0,0,0,.25);font-size:13.5px}
+.toast.bad{background:var(--bad);color:#fff}
+.hist{font-family:"Cascadia Mono",Consolas,monospace;font-size:12.5px;display:grid;grid-template-columns:1fr auto;gap:4px 14px;margin-top:8px}
+.hist span{color:var(--mute);font-family:"Segoe UI",sans-serif}
+details summary{cursor:pointer;color:var(--mute);font-size:13px;margin-top:10px}
+.guide{background:var(--info-soft);color:var(--info);border-radius:12px;padding:12px 14px;font-size:13.5px;margin-bottom:6px}
+.guide b{font-weight:650}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="logo">4G</div>
+    <h1>4G Proxy Manager</h1>
+    <div class="sp"></div>
+    <span id="gpmPill" class="pill"><i></i>GPMLogin</span>
+    <button class="btn" onclick="openSettings()">Cài đặt</button>
+  </header>
+
+  <div id="guide"></div>
+
+  <h2>Dongle 4G <small id="dongleSub"></small><span class="sp"></span><button class="btn sm" onclick="rescan()">Quét lại</button></h2>
+  <div id="dongles" class="grid"></div>
+
+  <h2>Profile GPMLogin <small id="profSub"></small><span class="sp"></span><button class="btn sm" onclick="loadProfiles(true)">Tải lại danh sách</button></h2>
+  <div id="profArea"></div>
+</div>
+
+<div class="modal" id="modal"><div class="dlg" id="dlg"></div></div>
+<div id="toasts"></div>
+
+<script>
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+let S = null, P = null, pErr = '', sel = new Set(), busy = {}, showAll = false, lastResultSeen = {};
+const F = { q: '', group: '', mode: 'all' };
+
+async function api(path, body) {
+  const r = await fetch(path, body === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) { const e = new Error(j.error || 'Lỗi ' + r.status); Object.assign(e, j); throw e; }
+  return j;
+}
+function toast(msg, bad) {
+  const d = document.createElement('div'); d.className = 'toast' + (bad ? ' bad' : ''); d.textContent = msg;
+  $('#toasts').appendChild(d); setTimeout(() => d.remove(), bad ? 7000 : 4000);
+}
+const bytes = (n) => n < 1024 ? n + ' B' : n < 1048576 ? (n / 1024).toFixed(0) + ' KB' : n < 1073741824 ? (n / 1048576).toFixed(1) + ' MB' : (n / 1073741824).toFixed(2) + ' GB';
+function dur(ms) {
+  const s = Math.max(0, Math.round(ms / 1000));
+  if (s < 60) return s + ' giây'; if (s < 3600) return Math.floor(s / 60) + ' phút';
+  return Math.floor(s / 3600) + ' giờ ' + Math.floor((s % 3600) / 60) + ' phút';
+}
+const hhmm = (t) => new Date(t).toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' });
+const MODEKEY = { hilink: 'hilinkMode', zte: 'zteMode', himi: 'himiMode' };
+const DRV = { himi: 'HiMI 4G UFI', hilink: 'Huawei HiLink', zte: 'ZTE / UFI', at: 'Lệnh AT (cổng COM)', adapter: 'Tắt/bật card mạng', custom: 'URL tùy chỉnh', '': 'Chưa chọn' };
+
+/* ---------- vòng cập nhật ---------- */
+async function poll() {
+  try { S = await api('/api/state'); render(); } catch (e) { $('#gpmPill').className = 'pill bad'; $('#gpmPill').innerHTML = '<i></i>Tool đã tắt'; }
+}
+async function loadProfiles(force) {
+  try { P = await api('/api/profiles' + (force ? '?refresh=1' : '')); pErr = ''; if (force) toast('Đã tải ' + P.profiles.length + ' profile'); }
+  catch (e) { pErr = e.message; P = null; }
+  renderProfiles();
+}
+async function rescan() { await api('/api/scan', {}).catch(() => {}); await poll(); toast('Đã quét lại card mạng'); }
+
+function render() {
+  const g = $('#gpmPill');
+  if (P) { g.className = 'pill ok'; g.innerHTML = '<i></i>GPMLogin đã kết nối'; }
+  else { g.className = 'pill ' + (S.settings.hasToken ? 'bad' : 'warn'); g.innerHTML = '<i></i>GPMLogin ' + (S.settings.hasToken ? 'lỗi kết nối' : 'chưa kết nối'); }
+  renderGuide(); renderDongles(); renderProfiles();
+  for (const d of S.dongles) {
+    const r = d.lastResult;
+    if (r && lastResultSeen[d.id] !== undefined && lastResultSeen[d.id] !== r.at) {
+      toast(r.ok ? `${d.name}: IP mới ${r.newIp} (${r.tookSec}s)` : `${d.name}: ${r.note || 'IP không đổi'}`, !r.ok);
+    }
+    lastResultSeen[d.id] = r ? r.at : 0;
+  }
+}
+
+function renderGuide() {
+  let h = '';
+  if (!S.dongles.length) h = '<b>Bước 1.</b> Cắm dongle 4G rồi bấm <b>Thêm</b> ở khung bên dưới. &nbsp; <b>Bước 2.</b> Kết nối GPMLogin. &nbsp; <b>Bước 3.</b> Tick chọn profile và bấm <b>Gán vào dongle</b>.';
+  else if (!P) h = 'Dongle đã sẵn sàng. Tiếp theo: <b>kết nối GPMLogin</b> ở phần Profile bên dưới để gán proxy.';
+  else if (!S.slots.length) h = 'Tick chọn các profile bên dưới rồi bấm <b>Gán vào dongle</b>. Profile sẽ ra Internet bằng IP của dongle 4G.';
+  $('#guide').innerHTML = h ? `<div class="guide">${h}</div>` : '';
+}
+
+/* ---------- dongle ---------- */
+function bars(n) { if (n == null) return ''; let h = '<span class="bars">'; for (let i = 1; i <= 5; i++) h += `<s class="${i <= n ? 'on' : ''}" style="height:${3 + i * 2}px"></s>`; return h + '</span>'; }
+function statusPill(d) {
+  if (d.status === 'rotating') return '<span class="pill info"><span class="spin"></span>Đang đổi IP</span>';
+  if (d.status === 'online') return '<span class="pill ok"><i></i>Đang hoạt động</span>';
+  if (d.status === 'unplugged') return '<span class="pill bad"><i></i>Chưa cắm</span>';
+  if (d.status === 'offline') return '<span class="pill bad"><i></i>Mất mạng</span>';
+  return '<span class="pill"><i></i>Đang kiểm tra</span>';
+}
+function renderDongles() {
+  const box = $('#dongles');
+  if (box.contains(document.activeElement) && ['INPUT', 'SELECT'].includes(document.activeElement.tagName)) return;
+  const others = S.adapters.filter((a) => a.gateway && !S.dongles.some((d) => d.mac === a.mac));
+  const minOther = Math.min(...others.map((a) => a.metric ?? 9999), 9999);
+  let h = '';
+  for (const d of S.dongles) {
+    const rot = d.status === 'rotating';
+    const metricBad = d.adapter && others.length && (d.adapter.metric ?? 0) <= minOther;
+    const r = d.lastResult;
+    h += `<div class="card">
+      <div class="top"><b>${esc(d.name)}</b>${statusPill(d)}<span class="sp"></span>
+        <button class="btn sm ghost" onclick="openDongle('${d.id}')">Cài đặt</button></div>
+      ${d.publicIp ? `<div class="ip">${esc(d.publicIp)}</div>` : `<div class="ip dim">${d.status === 'unplugged' ? 'Cắm dongle vào máy để bắt đầu' : rot ? 'Đang chờ IP mới…' : 'Chưa có IP'}</div>`}
+      <div class="meta">${[d.isp || (d.info && d.info.carrier), d.city].filter(Boolean).map(esc).join(' · ') || '&nbsp;'}
+        ${d.info && !d.info.problem && d.publicIp ? ' · ' + bars(d.info.signal) + ' ' + esc(d.info.net || '') : ''}</div>
+      <div class="stats">
+        <div><b>${d.slots}</b>profile đã gán</div>
+        <div><b>${S.slots.filter((s) => s.dongleId === d.id && s.active > 0).length}</b>đang chạy</div>
+        <div><b>${d.ipSince && d.publicIp ? dur(S.now - d.ipSince) : '—'}</b>giữ IP này</div>
+      </div>
+      <div class="row">
+        <button class="btn pri" ${rot || !d.driver ? 'disabled' : ''} onclick="rotate('${d.id}')">${rot ? '<span class="spin"></span> ' + esc(d.step || 'Đang đổi IP') : 'Đổi IP ngay'}</button>
+        ${!rot && d.cooldownLeft > 0 && r ? `<span class="meta">nên chờ ${d.cooldownLeft}s</span>` : ''}
+        ${!d.driver ? `<span class="meta">Chưa biết cách reset — bấm Cài đặt</span>` : `<span class="meta">Reset: ${esc(DRV[d.driver] || d.driver)}</span>`}
+      </div>
+      <div class="auto">
+        <label class="sw"><input type="checkbox" ${d.auto.enabled ? 'checked' : ''} onchange="setAuto('${d.id}',this.checked,null,null)"><span></span></label>
+        Tự đổi IP mỗi <input type="number" min="1" max="1440" value="${d.auto.minutes}" onchange="setAuto('${d.id}',null,this.value,null)"> phút
+        <label class="row" style="gap:4px"><input type="checkbox" ${d.auto.onlyIdle ? 'checked' : ''} onchange="setAuto('${d.id}',null,null,this.checked)"> chỉ khi không có profile chạy</label>
+      </div>
+      ${d.auto.enabled && d.nextAuto ? `<div class="meta" style="margin-top:4px">Lần đổi tiếp theo: ${d.nextAuto > S.now ? 'sau ' + dur(d.nextAuto - S.now) : 'đang chờ profile đóng'}</div>` : ''}
+      ${r && !rot ? `<div class="note ${r.ok ? 'ok' : 'bad'}"><span>${r.ok ? `Đã đổi ${esc(r.oldIp || '?')} → ${esc(r.newIp)} lúc ${hhmm(r.at)} (${r.tookSec}s)` : esc(r.note || 'IP không đổi')}</span></div>` : ''}
+      ${d.info && d.info.problem && !rot ? `<div class="note bad"><span>${esc(d.info.problem)}</span></div>` : d.error && !rot && !(r && !r.ok) ? `<div class="note bad"><span>${esc(d.error)}</span></div>` : ''}
+      ${metricBad ? `<div class="note warn"><span>Cả máy tính đang đi mạng bằng 4G (tốn data). Nên để 4G chỉ dành cho proxy.</span><button class="btn sm" onclick="fixMetric('${d.id}')">Sửa giúp</button></div>` : ''}
+      ${d.ipLog.length > 1 ? `<details><summary>Lịch sử IP (${d.ipLog.length})</summary><div class="hist">${d.ipLog.map((x) => `<div>${esc(x.ip)}</div><span>${new Date(x.at).toLocaleString('vi-VN')}</span>`).join('')}</div></details>` : ''}
+    </div>`;
+  }
+  // khung thêm dongle
+  const cand = S.adapters.filter((a) => !a.used && (showAll ? true : a.score >= 2));
+  const hidden = S.adapters.filter((a) => !a.used && a.score < 2).length;
+  h += `<div class="card empty">`;
+  if (cand.length) {
+    h += `<b>${showAll ? 'Chọn card mạng làm đường ra' : 'Phát hiện dongle mới'}</b>`;
+    for (const a of cand) h += `<div class="adp"><div style="flex:1;min-width:0"><div><b>${esc(a.name)}</b></div><div class="meta">${esc(a.desc)} · ${esc(a.ipv4 || 'chưa có IP')}</div></div><button class="btn pri sm" onclick="addDongle('${a.mac}')">Thêm</button></div>`;
+  } else {
+    h += `<b>${S.dongles.length ? 'Thêm dongle khác' : 'Chưa thấy dongle 4G nào'}</b><div style="margin-top:6px">Cắm dongle vào cổng USB, chờ khoảng 20 giây cho máy nhận rồi bấm <b>Quét lại</b>.</div>`;
+  }
+  if (hidden || showAll) h += `<div style="margin-top:10px"><button class="btn sm ghost" onclick="showAll=!showAll;renderDongles()">${showAll ? 'Chỉ hiện dongle' : 'Dongle không hiện? Xem tất cả card mạng (' + hidden + ')'}</button></div>`;
+  h += `</div>`;
+  box.innerHTML = h;
+  $('#dongleSub').textContent = S.dongles.length ? `${S.dongles.filter((d) => d.status === 'online').length}/${S.dongles.length} đang hoạt động` : '';
+}
+async function addDongle(mac) {
+  try { const r = await api('/api/dongles', { mac }); toast('Đã thêm dongle. Cách reset: ' + (DRV[r.driver] || 'chưa rõ')); await poll(); if (r.driver === 'adapter' || r.driver === 'at') openDongle(r.id); }
+  catch (e) { toast(e.message, true); }
+}
+async function rotate(id, force) {
+  const d = S.dongles.find((x) => x.id === id);
+  if (d.active > 0 && !force && !confirm(`Đang có profile chạy trên ${d.name}.\nĐổi IP sẽ làm chúng rớt mạng vài giây rồi chuyển sang IP mới. Tiếp tục?`)) return;
+  try { await api(`/api/dongles/${id}/rotate`, { force: !!force }); await poll(); } catch (e) { toast(e.message, true); }
+}
+async function setAuto(id, enabled, minutes, onlyIdle) {
+  const d = S.dongles.find((x) => x.id === id); const a = { ...d.auto };
+  if (enabled !== null) a.enabled = enabled; if (minutes !== null) a.minutes = Number(minutes); if (onlyIdle !== null) a.onlyIdle = onlyIdle;
+  try { await api(`/api/dongles/${id}`, { auto: a }); document.activeElement.blur(); await poll(); } catch (e) { toast(e.message, true); }
+}
+async function fixMetric(id) {
+  toast('Windows sẽ hỏi quyền quản trị — bấm Yes');
+  try { await api(`/api/dongles/${id}/metric`, {}); toast('Xong. Máy tính sẽ ưu tiên Wi-Fi/LAN, 4G chỉ dành cho proxy.'); await poll(); } catch (e) { toast(e.message, true); }
+}
+
+/* ---------- profile ---------- */
+function renderProfiles() {
+  const box = $('#profArea');
+  if (!S) return;
+  if (!P) {
+    if (box.querySelector('#tokIn') && !pErr.includes('Token')) { const er = box.querySelector('#tokErr'); if (er) er.textContent = S.settings.hasToken ? pErr : ''; return; }
+    box.innerHTML = `<div class="card"><b>Kết nối GPMLogin</b>
+      <p class="meta" style="margin:6px 0 12px">Mở GPMLogin → phần cài đặt <b>MCP / API</b> → sao chép <b>token</b> (chuỗi Authorization) rồi dán vào đây. Chỉ cần làm một lần.</p>
+      <div class="row"><input type="password" id="tokIn" placeholder="Dán token GPMLogin" style="flex:1;min-width:220px" onkeydown="if(event.key==='Enter')saveToken()">
+      <button class="btn pri" onclick="saveToken()">Kết nối</button></div>
+      <div id="tokErr" class="meta" style="color:var(--bad);margin-top:8px">${S.settings.hasToken ? esc(pErr) : ''}</div></div>`;
+    $('#profSub').textContent = '';
+    return;
+  }
+  const slotOf = Object.fromEntries(S.slots.map((s) => [s.profileId, s]));
+  const dn = Object.fromEntries(S.dongles.map((d) => [d.id, d]));
+  const q = F.q.toLowerCase();
+  let rows = P.profiles.filter((p) => (!q || (p.name + ' ' + p.note + ' ' + p.group).toLowerCase().includes(q)) && (!F.group || p.groupId === F.group) && (F.mode === 'all' || (F.mode === 'on') === !!slotOf[p.id]));
+  const total = rows.length; rows = rows.slice(0, 300);
+  if (!box.querySelector('#ptable')) {
+    box.innerHTML = `<div class="toolbar">
+      <input type="search" id="fq" placeholder="Tìm tên, ghi chú…" oninput="F.q=this.value;renderProfiles()">
+      <select id="fg" onchange="F.group=this.value;renderProfiles()"></select>
+      <select onchange="F.mode=this.value;renderProfiles()"><option value="all">Tất cả</option><option value="on">Đang dùng 4G</option><option value="off">Chưa dùng 4G</option></select>
+    </div><div id="bulk"></div><div class="tblwrap"><table class="tbl" id="ptable"></table></div><div id="pmore" class="meta" style="margin-top:8px"></div>`;
+  }
+  const fg = $('#fg'); const gh = '<option value="">Mọi nhóm</option>' + P.groups.map((g) => `<option value="${esc(g.id)}">${esc(g.name)}</option>`).join('');
+  if (fg.dataset.h !== gh) { fg.innerHTML = gh; fg.dataset.h = gh; fg.value = F.group; }
+  const allSel = rows.length && rows.every((p) => sel.has(p.id));
+  let h = `<thead><tr><th style="width:34px"><input type="checkbox" ${allSel ? 'checked' : ''} onchange="selAll(this.checked)"></th><th>Profile</th><th>Nhóm</th><th>Ghi chú</th><th>Đường ra Internet</th><th></th></tr></thead><tbody>`;
+  for (const p of rows) {
+    const s = slotOf[p.id]; const d = s && dn[s.dongleId]; const b = busy[p.id];
+    let out;
+    if (s) {
+      out = `<span class="pill ${s.error ? 'bad' : 'ok'}"><i></i>${esc(d ? d.name : 'Dongle đã xóa')}</span> <span class="meta">cổng ${s.port}${s.error ? ' · ' + esc(s.error) : ''}${s.active > 0 ? ' · <b style="color:var(--acc)">đang chạy</b>' : ''}${s.up + s.down > 0 ? ' · ' + bytes(s.up + s.down) : ''}</span>`;
+    } else out = p.proxy ? `<span class="meta" style="font-family:Consolas,monospace">${esc(p.proxy)}</span>` : '<span class="meta">Không proxy (IP thật)</span>';
+    h += `<tr><td><input type="checkbox" ${sel.has(p.id) ? 'checked' : ''} onchange="tog('${p.id}',this.checked)"></td>
+      <td><b>${esc(p.name)}</b></td><td>${esc(p.group)}</td><td class="nt" title="${esc(p.note)}">${esc(p.note)}</td><td>${out}</td>
+      <td class="act">${b ? `<span class="meta"><span class="spin"></span> ${esc(b)}</span>` : s
+        ? `<button class="btn sm pri" onclick="openProf('${p.id}',true)" title="Đổi IP dongle rồi mở profile">Mở với IP mới</button> <button class="btn sm" onclick="openProf('${p.id}',false)">Mở</button> <button class="btn sm ghost danger" onclick="unassign(['${p.id}'])">Gỡ 4G</button>`
+        : `<button class="btn sm" onclick="assign(['${p.id}'])" ${S.dongles.length ? '' : 'disabled title="Thêm dongle trước"'}>Dùng 4G</button>`}</td></tr>`;
+  }
+  if (!rows.length) h += `<tr><td colspan="6" class="meta" style="text-align:center;padding:24px">Không có profile nào khớp bộ lọc</td></tr>`;
+  $('#ptable').innerHTML = h + '</tbody>';
+  $('#pmore').textContent = total > rows.length ? `Đang hiện ${rows.length}/${total} profile — gõ vào ô tìm kiếm để lọc.` : '';
+  $('#profSub').textContent = `${P.profiles.length} profile · ${S.slots.length} đang dùng 4G`;
+  const bulk = $('#bulk');
+  if (bulk.contains(document.activeElement) && document.activeElement.tagName === 'SELECT') return;
+  if (!sel.size) { bulk.innerHTML = ''; return; }
+  const cur = (bulk.querySelector('select') || {}).value || 'auto';
+  bulk.innerHTML = `<div class="bulk"><b>Đã chọn ${sel.size} profile</b><span class="sp"></span>
+    <select id="bulkD">${S.dongles.length > 1 ? '<option value="auto">Tự chia đều các dongle</option>' : ''}${S.dongles.map((d) => `<option value="${d.id}">${esc(d.name)}</option>`).join('')}</select>
+    <button class="btn" onclick="assign([...sel],$('#bulkD').value)" ${S.dongles.length ? '' : 'disabled'}>Gán vào dongle</button>
+    <button class="btn" onclick="unassign([...sel])">Gỡ 4G</button>
+    <button class="btn ghost" style="color:inherit" onclick="sel.clear();renderProfiles()">Bỏ chọn</button></div>`;
+  if (bulk.querySelector(`option[value="${cur}"]`)) $('#bulkD').value = cur;
+}
+function tog(id, on) { on ? sel.add(id) : sel.delete(id); renderProfiles(); }
+function selAll(on) {
+  const slotOf = new Set(S.slots.map((s) => s.profileId)); const q = F.q.toLowerCase();
+  P.profiles.filter((p) => (!q || (p.name + ' ' + p.note + ' ' + p.group).toLowerCase().includes(q)) && (!F.group || p.groupId === F.group) && (F.mode === 'all' || (F.mode === 'on') === slotOf.has(p.id))).slice(0, 300).forEach((p) => (on ? sel.add(p.id) : sel.delete(p.id)));
+  renderProfiles();
+}
+async function saveToken() {
+  const v = $('#tokIn').value.trim(); if (!v) return;
+  try { const r = await api('/api/settings', { gpmToken: v }); if (!r.gpmOk) { pErr = r.gpmError; $('#tokErr').textContent = r.gpmError; return; } await poll(); await loadProfiles(); toast('Đã kết nối GPMLogin'); }
+  catch (e) { toast(e.message, true); }
+}
+async function assign(ids, dongleId) {
+  if (!S.dongles.length) return toast('Hãy thêm dongle trước', true);
+  if (ids.length > 1 && !confirm(`Gán ${ids.length} profile vào dongle 4G?\n\nProxy cũ của từng profile được tool lưu lại, bấm "Gỡ 4G" là trả về như cũ.\nLưu ý: các profile chung một dongle sẽ chung một IP tại cùng thời điểm.`)) return;
+  try {
+    const r = await api('/api/assign', { profileIds: ids, dongleId: dongleId || (S.dongles.length === 1 ? S.dongles[0].id : 'auto') });
+    const ok = r.results.filter((x) => x.ok).length; const bad = r.results.filter((x) => !x.ok);
+    if (ok) toast(`Đã gán ${ok} profile sang 4G. Profile đang mở cần đóng/mở lại để nhận proxy mới.`);
+    if (bad.length) toast(`${bad.length} profile lỗi: ${bad[0].error}`, true);
+    sel.clear(); await loadProfiles(); await poll();
+  } catch (e) { toast(e.message, true); }
+}
+async function unassign(ids) {
+  const mine = ids.filter((id) => S.slots.some((s) => s.profileId === id));
+  if (!mine.length) return toast('Các profile đã chọn chưa dùng 4G');
+  if (!confirm(`Gỡ 4G khỏi ${mine.length} profile và trả lại proxy cũ?`)) return;
+  try {
+    const r = await api('/api/unassign', { profileIds: mine, restore: true });
+    const bad = r.results.filter((x) => !x.ok);
+    toast(bad.length ? `${bad.length} profile lỗi: ${bad[0].error}` : `Đã gỡ ${r.results.length} profile, proxy cũ được khôi phục`, !!bad.length);
+    sel.clear(); await loadProfiles(); await poll();
+  } catch (e) { toast(e.message, true); }
+}
+async function openProf(id, newIp, force) {
+  busy[id] = newIp ? 'Đang đổi IP rồi mở…' : 'Đang mở…'; renderProfiles();
+  try {
+    const r = await api(`/api/profiles/${id}/open`, { newIp, force: !!force });
+    toast(r.rotate ? `Đã mở profile với IP ${r.rotate.newIp}${r.rotate.ok ? '' : ' (nhà mạng chưa cấp IP khác)'}` : 'Đã mở profile');
+  } catch (e) {
+    if (e.needConfirm) { delete busy[id]; if (confirm(e.message + '\n\nVẫn đổi IP?')) return openProf(id, newIp, true); }
+    else toast(e.message, true);
+  }
+  delete busy[id]; await poll();
+}
+
+/* ---------- hộp thoại ---------- */
+function modal(html) { $('#dlg').innerHTML = html; $('#modal').classList.add('on'); }
+function closeModal() { $('#modal').classList.remove('on'); }
+$('#modal').addEventListener('mousedown', (e) => { if (e.target.id === 'modal') closeModal(); });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeModal(); });
+
+function openSettings() {
+  const s = S.settings;
+  modal(`<h3>Cài đặt</h3><p class="sub">Mặc định đã được tối ưu, thường không cần chỉnh.</p>
+    <div class="f"><label>Token GPMLogin</label><input type="password" id="sTok" placeholder="${s.hasToken ? 'Đã lưu — để trống nếu không đổi' : 'Dán token'}"></div>
+    <div class="f"><label>Địa chỉ MCP của GPMLogin</label><input type="text" id="sUrl" value="${esc(s.gpmUrl)}"></div>
+    <div class="f2">
+      <div class="f"><label>Giãn cách đổi IP (giây)</label><input type="number" id="sCd" value="${s.cooldownSec}" min="0"><small>Đổi quá dồn dập dễ bị nhà mạng khóa SIM.</small></div>
+      <div class="f"><label>Thử lại nếu IP không đổi</label><input type="number" id="sRt" value="${s.maxRetry}" min="1" max="4"><small>Mỗi lần thử tắt sóng lâu hơn.</small></div>
+    </div>
+    <div class="f2">
+      <div class="f"><label>Tránh trùng N IP gần nhất</label><input type="number" id="sAv" value="${s.avoidRecent}" min="0" max="50"></div>
+      <div class="f"><label>Cổng proxy bắt đầu từ</label><input type="number" id="sPs" value="${s.portStart}"></div>
+    </div>
+    <div class="f"><label class="row"><input type="checkbox" id="sLan" ${s.lanShare ? 'checked' : ''}> Cho máy khác trong mạng LAN dùng proxy</label><small>Khi bật bắt buộc đặt tài khoản và mật khẩu bên dưới.</small></div>
+    <div class="f2">
+      <div class="f"><label>Tài khoản proxy</label><input type="text" id="sPu" value="${esc(s.proxyUser)}" placeholder="Để trống = không cần"></div>
+      <div class="f"><label>Mật khẩu proxy</label><input type="password" id="sPp" placeholder="${s.hasProxyPass ? 'Đã lưu' : ''}"></div>
+    </div>
+    <div class="foot"><button class="btn" onclick="closeModal()">Hủy</button><button class="btn pri" onclick="saveSettings()">Lưu</button></div>`);
+}
+async function saveSettings() {
+  try {
+    const r = await api('/api/settings', { gpmToken: $('#sTok').value, gpmUrl: $('#sUrl').value, cooldownSec: $('#sCd').value, maxRetry: $('#sRt').value, avoidRecent: $('#sAv').value, portStart: $('#sPs').value, lanShare: $('#sLan').checked, proxyUser: $('#sPu').value, proxyPass: $('#sPp').value });
+    closeModal(); toast(r.gpmOk ? 'Đã lưu' : 'Đã lưu. GPMLogin: ' + r.gpmError, !r.gpmOk); await poll(); await loadProfiles();
+  } catch (e) { toast(e.message, true); }
+}
+
+let ports = [];
+async function openDongle(id) {
+  const d = S.dongles.find((x) => x.id === id); if (!d) return;
+  try { ports = (await api('/api/comports')).ports; } catch { ports = []; }
+  const o = d.opts || {};
+  modal(`<h3>${esc(d.name)}</h3><p class="sub">${d.adapter ? esc(d.adapter.desc) + ' · ' + esc(d.localIp || '') : 'Dongle chưa cắm'}</p>
+    <div class="f"><label>Tên hiển thị</label><input type="text" id="dName" value="${esc(d.name)}"></div>
+    <div class="f"><label>Cách reset để đổi IP</label>
+      <div class="row"><select id="dDrv" style="flex:1" onchange="drvFields()">${Object.entries(DRV).filter(([k]) => k).map(([k, v]) => `<option value="${k}" ${d.driver === k ? 'selected' : ''}>${v}</option>`).join('')}</select>
+      <button class="btn" onclick="detectDrv('${id}')">Tự nhận diện</button></div>
+      <small id="dHint"></small></div>
+    <div id="dFields" data-o='${esc(JSON.stringify(o))}'></div>
+    <div class="foot"><button class="btn ghost danger" onclick="delDongle('${id}')">Xóa dongle</button><span class="sp"></span><button class="btn" onclick="closeModal()">Hủy</button><button class="btn pri" onclick="saveDongle('${id}')">Lưu</button></div>`);
+  drvFields();
+}
+function drvFields() {
+  const k = $('#dDrv').value; const o = JSON.parse($('#dFields').dataset.o || '{}');
+  const hints = { himi: 'Dongle 4G UFI có trang quản trị 192.168.100.1 (HiMI). Mật khẩu mặc định là admin.', hilink: 'Dongle Huawei có trang quản trị 192.168.8.1. Thường không cần mật khẩu.', zte: 'Dongle ZTE và các dòng UFI có trang quản trị dạng 192.168.0.1 / 192.168.100.1.', at: 'Dongle dạng modem có cổng COM. Tool gửi lệnh tắt/bật sóng.', adapter: 'Tắt rồi bật card mạng. Cần chạy tool bằng quyền Administrator; một số dongle không đổi IP bằng cách này.', custom: 'Dành cho dongle có đường link reset riêng.' };
+  $('#dHint').textContent = hints[k] || '';
+  const gw = `<div class="f"><label>Địa chỉ trang quản trị</label><input type="text" id="oGw" value="${esc(o.gateway || '')}" placeholder="Tự lấy từ card mạng"></div>`;
+  const pw = `<div class="f"><label>Mật khẩu trang quản trị</label><input type="password" id="oPw" placeholder="${o.hasPassword ? 'Đã lưu' : 'Để trống nếu dongle không hỏi mật khẩu'}"></div>`;
+  let h = '';
+  if (k === 'hilink') h = gw + pw + `<div class="f"><label>Kiểu reset</label><select id="oMode"><option value="dataswitch">Tắt/bật dữ liệu di động (nhanh nhất)</option><option value="netmode">Chuyển 3G ↔ 4G (đổi IP chắc hơn)</option><option value="reboot">Khởi động lại dongle (chậm, ~40s)</option></select></div>`;
+  if (k === 'himi') h = gw + pw.replace('Để trống nếu dongle không hỏi mật khẩu', 'Để trống = dùng mật khẩu mặc định của dongle') + `<div class="f"><label>Kiểu reset</label><select id="oMode"><option value="">Chuyển 3G ↔ 4G rồi trả lại (nhanh)</option><option value="reboot">Khởi động lại dongle (chậm, ~60s)</option></select></div>`;
+  if (k === 'zte') h = gw + pw + `<div class="f"><label>Kiểu reset</label><select id="oMode"><option value="">Ngắt/kết nối lại mạng (nhanh)</option><option value="reboot">Khởi động lại dongle (chậm)</option></select></div>`;
+  if (k === 'at') h = `<div class="f"><label>Cổng COM</label><select id="oCom"><option value="">— chọn —</option>${ports.map((p) => `<option value="${esc(p.port)}" ${o.comPort === p.port ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select><small>${ports.length ? 'Chọn cổng có chữ Modem / PC UI / AT.' : 'Không thấy cổng COM nào của dongle.'}</small></div>
+    <div class="f2"><div class="f"><label>Lệnh tắt sóng</label><input type="text" id="oOff" value="${esc(o.atOff || 'AT+CFUN=0')}"></div><div class="f"><label>Lệnh bật sóng</label><input type="text" id="oOn" value="${esc(o.atOn || 'AT+CFUN=1')}"></div></div>`;
+  if (k === 'custom') h = `<div class="f"><label>Các URL gọi lần lượt (mỗi dòng một URL)</label><textarea id="oUrls" rows="4" placeholder="http://192.168.0.1/reset?...&#10;wait 5&#10;http://192.168.0.1/connect">${esc(o.customUrls || '')}</textarea><small>Viết <b>wait 5</b> trên một dòng để chờ 5 giây giữa các lệnh.</small></div>`;
+  $('#dFields').innerHTML = h;
+  const m = $('#oMode'); if (m) m.value = o[MODEKEY[k]] || m.options[0].value;
+}
+async function detectDrv(id) {
+  try { const r = await api(`/api/dongles/${id}/detect`, {}); $('#dDrv').value = r.driver; drvFields(); toast('Nhận diện: ' + DRV[r.driver]); } catch (e) { toast(e.message, true); }
+}
+async function saveDongle(id) {
+  const k = $('#dDrv').value; const opts = {};
+  if ($('#oGw')) opts.gateway = $('#oGw').value; if ($('#oPw') && $('#oPw').value) opts.password = $('#oPw').value;
+  if ($('#oMode')) opts[MODEKEY[k]] = $('#oMode').value;
+  if ($('#oCom')) { opts.comPort = $('#oCom').value; opts.atOff = $('#oOff').value; opts.atOn = $('#oOn').value; }
+  if ($('#oUrls')) opts.customUrls = $('#oUrls').value;
+  try { await api(`/api/dongles/${id}`, { name: $('#dName').value, driver: k, opts }); closeModal(); toast('Đã lưu'); await poll(); } catch (e) { toast(e.message, true); }
+}
+async function delDongle(id) {
+  if (!confirm('Xóa dongle này khỏi tool?')) return;
+  try { await api(`/api/dongles/${id}/delete`, {}); closeModal(); await poll(); } catch (e) { toast(e.message, true); }
+}
+
+(async () => { await poll(); await loadProfiles(); render(); setInterval(poll, 2000); })();
+</script>
+</body>
+</html>

@@ -13,6 +13,11 @@ from typing import Optional
 from . import config
 
 
+def kw_norm(s) -> str:
+    """Key of a search keyword: lower case, single spaces ('' for None)."""
+    return " ".join(str(s or "").lower().split())
+
+
 def now_iso() -> str:
     return datetime.now().replace(microsecond=0).isoformat()
 

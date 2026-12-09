@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any, Iterable, Optional
 
 from . import config
+from .util import kw_norm
 
 _SCHEMA = Path(__file__).with_name("schema.sql")
 _local = threading.local()
@@ -19,6 +20,7 @@ def connect(db_path: Optional[Path] = None) -> sqlite3.Connection:
     path.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(str(path), timeout=30, check_same_thread=False)
     conn.row_factory = sqlite3.Row
+    conn.create_function("kw_norm", 1, kw_norm, deterministic=True)
     conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("PRAGMA foreign_keys=ON")
     conn.execute("PRAGMA synchronous=NORMAL")
@@ -40,12 +42,13 @@ def init_db(db_path: Optional[Path] = None) -> None:
         with conn:
             conn.executescript(_SCHEMA.read_text(encoding="utf-8"))
         _migrate(conn)
-        from . import channel_watch, link_queue, podcasts, portable, yt_views
+        from . import channel_watch, kw_volume, link_queue, podcasts, portable, yt_views
         yt_views.ensure_schema(conn)
         podcasts.ensure_schema(conn)
         channel_watch.ensure_schema(conn)
         portable.ensure_schema(conn)
         link_queue.ensure_schema(conn)
+        kw_volume.ensure_schema(conn)
     finally:
         conn.close()
 
@@ -70,12 +73,15 @@ def _migrate(conn: sqlite3.Connection) -> None:
             "title_json": "TEXT",      # youtube_title_<slug>.json of the viet-tittle-tong-hop skill (compile_titles.py)
             "core_keyword": "TEXT",    # the seed's core keyword: tier 1 of the scan and the anchor of the arc + title
             "keyword_tiers": "TEXT",   # JSON {"1": [core kws], "2": [near], "3": [wide]}; NULL = one untiered set
+            "failed_stage": "TEXT",    # topic | scan | arrange | build: where it failed/stopped, ▶ Chạy tiếp starts there
         },
         "compile_candidates": {
             "tier": "INTEGER",         # 1 core keyword · 2 near topic · 3 wider (Claude's read of the passage)
         },
         "guests": {                    # YouTube search interest (studio/yt_trends.py): anchor term = 100
             "yt_trend": "REAL", "yt_trend_note": "TEXT", "yt_trend_at": "TEXT",
+            # photo of the hover card (studio/guest_photos.py): image link, wiki | youtube | manual, wiki description
+            "photo_url": "TEXT", "photo_source": "TEXT", "photo_note": "TEXT", "photo_at": "TEXT",
         },
     }
     for table, cols in wanted.items():

@@ -41,10 +41,11 @@ def checks() -> list[dict]:
     if not st.get("installed"):
         out.append(_item("claude", "Claude Code CLI", "error", "chưa cài", hint="npm i -g --prefix E:\\Tool\\claude-cli @anthropic-ai/claude-code"))
     else:
-        login = "đã đăng nhập" if st.get("logged_in") else ("có token" if st.get("token") else "CHƯA đăng nhập")
+        login = (("đã đăng nhập" + (f" · {st['email']}" if st.get("email") else "")) if st.get("logged_in")
+                 else ("có token" if st.get("token") else f"CHƯA đăng nhập ({st.get('auth_reason') or 'bị đăng xuất'})"))
         out.append(_item("claude", "Claude Code CLI", "ok" if (st.get("logged_in") or st.get("token")) else "error",
                          f"{st.get('version')} · {login}", action="probe",
-                         hint=None if (st.get("logged_in") or st.get("token")) else "Nhấn đúp dang-nhap-claude.bat, gõ /login"))
+                         hint=None if (st.get("logged_in") or st.get("token")) else "Bấm \"Đăng nhập lại Claude\" bên phải"))
     # Node + engine
     ok_node, node_v = _run(["node", "--version"])
     out.append(_item("node", "Node.js", "ok" if ok_node else "error", node_v if ok_node else "không tìm thấy node",
@@ -81,6 +82,16 @@ def checks() -> list[dict]:
     else:
         out.append(_item("whisper", "Whisper (canh lời dẫn, kiểm tra giọng)", "warn", config.whisper_missing(wp_setting)[:600],
                          hint="Cài faster-whisper, ctranslate2, av vào một Python trên máy, hoặc điền Python có sẵn vào ô Python có faster-whisper"))
+    # Blender (only the "recon" pipeline needs it)
+    bl = config.blender_exe(db.get_setting("blender_exe"))
+    if bl:
+        ok_b, bl_v = _run([bl, "--version"], timeout=60)
+        out.append(_item("blender", "Blender (cảnh 3D của cách dựng Mô phỏng sự việc)", "ok" if ok_b else "warn",
+                         ((bl_v.splitlines() or [""])[0][:60] if ok_b else "không chạy được") + f" · {bl}"))
+    else:
+        out.append(_item("blender", "Blender (cảnh 3D của cách dựng Mô phỏng sự việc)", "info",
+                         "không thấy blender.exe (chỉ cần khi dự án chọn cách dựng Mô phỏng sự việc)",
+                         hint="Cài Blender rồi điền đường dẫn blender.exe ở mục Công cụ trên máy"))
     # projects folder and disk space
     root = store.root()
     try:

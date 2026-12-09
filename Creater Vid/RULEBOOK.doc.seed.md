@@ -397,6 +397,90 @@ Không phải shot hồ sơ, giữ component cũ: clip phỏng vấn (`QuoteClip
 
 **4.11.6 Soát (bước 6, thêm vào mục 9).** Ảnh tĩnh của mỗi shot ở: lúc thẻ vừa đáp, **giữa** lúc highlight đang quét, lúc dấu vừa đóng, cuối cảnh. Kiểm: chữ highlight đọc được, không bị letterbox hay phụ đề che; bút đỏ nằm trong khung; tên gõ xong trước khi cảnh hết; không có ảnh AI nào thiếu nhãn tái hiện.
 
+### 4.12 Mô phỏng sự việc (pipeline `recon`)
+
+Áp dụng khi `project.json` có `"pipeline": "recon"`. Phim **dựng lại một sự việc** (vụ án, sự kiện lịch sử, một biến cố trong tiểu thuyết, truyện, Kinh Thánh…) bằng người nộm không mặt trong bối cảnh 3D dựng bằng script Blender, xen cảnh không khí bằng ảnh AI và đồ họa dựng bằng code. Điểm khác mọi cách dựng khác: phim bắt đầu từ một **hồ sơ sự việc** lập bằng tài liệu gốc, kịch bản chỉ được viết ra từ hồ sơ đó, và mỗi cảnh mang nhãn nói rõ nó dựa trên tài liệu hay là minh họa.
+*(Nguồn gốc: 2026-11-30, tập thử «Bro, it's the wife» (vụ Thi Kim Tran). Bản đầu lấy dữ kiện từ video của một kênh khác nên ghi sai giờ tin nhắn (21:00, ảnh hồ sơ tòa ghi 21:19), và gắn nhãn «theo hồ sơ cảnh sát» lên những cảnh có chi tiết tự dựng thêm. Người dùng yêu cầu: làm như một nhà sản xuất, không dùng video gốc làm nguồn bắt chước, có phương án lập kịch bản và tài liệu cho mọi loại sự việc.)*
+
+**4.12.1 Chọn đề tài (bước 1, trước khi nghiên cứu sâu).** Một sự việc đáng dựng mô phỏng 3D khi đủ bốn điều; thiếu điều nào thì nói ngay ở đầu `research.md` và đề xuất cách cứu hoặc đề tài thay:
+- có **câu đố về không gian hoặc thời gian** (ai ở đâu, lúc nào, đi đường nào): đây là thứ 3D làm tốt hơn lời kể;
+- có **một câu hỏi trung tâm** nói được trong một câu (ghi `question` trong hồ sơ);
+- **tài liệu gốc công khai đủ dày**: ít nhất hai nguồn độc lập cho các dữ kiện chính;
+- **rủi ro chấp nhận được**: pháp lý, bản quyền, người còn sống, nạn nhân, trẻ em.
+
+**4.12.2 Nguồn theo loại đề tài.** Video, bài tổng hợp của kênh khác chỉ cho biết đề tài có người xem; **không** là nguồn dữ kiện và không là khuôn kịch bản (không chép cấu trúc, câu chữ, thứ tự cảnh). Nếu người dùng đưa một video như thế vào `sources/`, dùng nó để lần ra tài liệu gốc rồi kiểm lại từng dữ kiện ở tài liệu gốc.
+
+| Loại (`genre`) | Nguồn chính | Điều phải giữ |
+|---|---|---|
+| `crime` · vụ án | bản án, cáo trạng, bản tóm tắt sự việc của tòa, thông cáo cảnh sát, biên bản điều tra tử vong, tin của hãng thông tấn | chưa có án thì mọi câu ghi «theo cáo buộc», «theo cảnh sát»; tôn trọng lệnh cấm nêu tên; không dựng mặt người thật (mục 1.10) |
+| `history` · lịch sử | sử liệu gốc, thư từ, hồi ký, công trình học thuật, bảo tàng, bản đồ cũ | các nguồn mâu thuẫn thì nêu cả hai (`disputes`), không tự chọn một bản |
+| `fiction` · tiểu thuyết, truyện | chính văn bản tác phẩm (ghi chương, trang) | tác phẩm còn bản quyền: chỉ tóm tắt và bình luận, không dựng lại trọn tác phẩm; bản dịch có bản quyền riêng |
+| `scripture` · Kinh Thánh, kinh sách | bản văn (ghi sách, chương, câu, bản dịch), các đoạn song song, bối cảnh khảo cổ và lịch sử | tách ba lớp: bản văn nói gì (A), truyền thống thêm gì (B, ghi nguồn truyền thống), phần phỏng đoán (C) |
+
+**4.12.3 Hồ sơ sự việc (bước 1: `1_script/dossier.json` + `dossier.md`, lược đồ mục 11.1).** Lập xong hồ sơ rồi mới viết kịch bản.
+- `facts` · **dòng thời gian**: mỗi dữ kiện một dòng: thời điểm, nơi, ai, làm gì, nguồn, mức. Giờ, ngày, con số, tên riêng chép đúng như tài liệu gốc ghi (ảnh chụp màn hình trong hồ sơ tòa ghi 9:19 PM thì là 21:19, không làm tròn).
+- `people`: vai trò, quan hệ, tình trạng pháp lý (`bị cáo, chưa kết án`…), `nameable` (có được nêu tên không).
+- `places`: mặt bằng, khoảng cách, hướng, giờ trong ngày, thời tiết, ánh sáng, kèm nguồn. Phần này nuôi thẳng bối cảnh Blender; chỗ không có tài liệu thì ghi rõ «không có tài liệu về mặt bằng».
+- `objects`: xe, vũ khí, trang phục, vật chứng, đúng thời kỳ.
+- `disputes` (các bên nói khác nhau thế nào, nguồn của từng bên) và `unknowns` (điều chưa ai biết): ghi đủ, đây thường là chỗ hấp dẫn nhất của phim.
+- `risks`: pháp lý, bản quyền, nhạy cảm.
+- **Ba mức của mọi dữ kiện** (`level`), cũng là nhãn trên hình:
+
+| Mức | Nghĩa | Nhãn trên hình (đổi theo ngôn ngữ phim) |
+|---|---|---|
+| `A` | có tài liệu ghi đúng điều này (bắt buộc có `sources`) | «THEO HỒ SƠ» / «ON THE RECORD», kèm loại nguồn nếu cần («THEO CÁO TRẠNG») |
+| `B` | suy luận hợp lý từ các dữ kiện A (ghi suy từ đâu trong `note`) | «PHỎNG DỰNG» / «RECONSTRUCTION» |
+| `C` | dựng thêm để người xem dễ hình dung, không có tài liệu | «MINH HỌA» / «ILLUSTRATION» |
+
+**4.12.4 Từ hồ sơ ra kịch bản (bước 1).**
+- Dàn ý: mở bằng **khoảnh khắc căng nhất** (≤ 35 s, kết bằng câu hỏi trung tâm), rồi lùi về bối cảnh, diễn biến theo dòng thời gian, điểm tranh cãi, kết. Không đi theo dàn ý của bất kỳ video có sẵn nào về cùng sự việc.
+- Mỗi beat có lời dẫn ghi `"facts": ["F03", …]` và `"basis"`: mức **thấp nhất** trong các dữ kiện nó dùng (có một chi tiết C thì cả beat là C, trừ khi tách chi tiết đó ra beat riêng). Câu không gắn được dữ kiện nào thì bỏ, hoặc viết lại thành câu hỏi, hoặc hạ xuống C.
+- Lời dẫn nói đúng mức tài liệu cho phép: A nói thẳng kèm chủ thể («theo cáo trạng…»), B nói «có thể», «nhiều khả năng», C không được khẳng định điều gì về người thật.
+- **Lượt soát độc lập (bắt buộc, trước khi báo xong bước 1):** giao cho một agent con chỉ ba file `dossier.json`, `sources.json`, `script.json` (không kèm suy luận của mình) và yêu cầu: với từng câu lời dẫn, tìm dữ kiện và nguồn đỡ nó, báo câu nào nói quá nguồn, sai giờ, sai tên, sai mức. Sửa hết rồi ghi kết quả vào `dossier.json` mục `review` (`by`, `checked`, `problems` kèm `fixed`).
+- `dossier.md` là bản người dùng đọc để duyệt: bảng dòng thời gian có cột mức và nguồn, danh sách người, nơi chốn, điểm tranh cãi, điều chưa biết, rủi ro.
+
+**4.12.5 Nhân vật (bước 2).** Người nộm không mặt, không vẽ chân dung, không ảnh thử vai (`candidates` để trống). Mỗi vai: `depiction: "mannequin"`, `figure` (`man | woman | child`, `hood`, chiều cao tương đối `h`), cách gọi trên màn hình. Người chưa bị kết án, nạn nhân, trẻ em: không đặc điểm nhận dạng, tên chỉ hiện khi `nameable`.
+
+**4.12.6 Phiếu cảnh (bước 3, lược đồ mục 11.3).**
+- `sets`: gom các `places` thành **ít bối cảnh 3D nhất**. Một bối cảnh dựng một lần, dùng cho mọi góc máy và mọi giờ trong ngày (cùng căn nhà ban đêm và buổi chiều). Mỗi bối cảnh ghi mặt bằng, kích thước, vật thể, và phần nào theo dữ kiện, phần nào tự dựng.
+- Mỗi cảnh ghi `tool`:
+  - `blender`: cảnh có **hành động và không gian** (người đi, cửa mở, xe tới, ai đứng ở đâu). Ghi `set`, `action` (ai làm gì ở khung nào), `camera` (từ đâu tới đâu, tiêu cự), `time` (giờ trong ngày).
+  - `three`: **sơ đồ hiện trường 3D** nhìn từ trên, vẽ bằng three.js ngay trong engine (bộ kit `src/plan3d`, mục 4.12.9): cảnh trả lời «ai ở đâu, lúc nào, đi đường nào» (xe tới từ hướng nào, mấy người đi lối nào, ai đứng ở phòng nào), dòng thời gian của một đoạn sự việc. Ghi `set`, `action`, `camera`, `time` như cảnh Blender, thêm `pins` (nhãn gắn vào vật thể). Rẻ: render cùng phim, không qua Blender.
+  - `parallax`: cảnh **không khí**, không ai phải làm gì (toàn cảnh thành phố, hội chợ, trang trại): một ảnh AI + camera 3D như mục 4.9. Ảnh AI vẽ chữ trên biển hiệu thường sai: prompt ghi «no readable text, blank signs».
+  - `graphic`: tin nhắn, trích dẫn, bản đồ, dòng thời gian, tựa: dựng bằng code trong engine (Motion kit, mẫu bản đồ).
+- Mỗi cảnh ghi `facts`, `basis` (`A | B | C`) và `label` (nhãn sẽ hiện). **Nhãn theo chi tiết yếu nhất trong khung hình:** một cảnh có tin nhắn đúng nguyên văn (A) nhưng mẫu điện thoại tự chọn vẫn được nhãn A cho *nội dung* («NỘI DUNG THEO CẢNH SÁT»); một cảnh có hai đứa trẻ vẫy tay tự dựng thêm là C dù căn nhà đúng địa chỉ.
+- Giờ, ngày, địa danh hiện trên hình (đồng hồ góc, lower-third) chỉ lấy từ dữ kiện A, và phải là giờ của **đúng cảnh đó** (cảnh hồi tưởng buổi chiều không mang đồng hồ của đêm xảy ra sự việc).
+
+**4.12.7 Bối cảnh 3D và ảnh thử (bước 4).**
+- Blender chạy ngầm, không cần mở cửa sổ: `"$BLENDER_EXE" -b --factory-startup --python film/blender/<tên>.py -- <cảnh> …`. `$BLENDER_EXE` trống = máy chưa có Blender: dừng, báo người dùng cài (Cài đặt → Công cụ trên máy).
+- Viết `film/blender/<tên>.py` theo mẫu `"$RECONKIT_DIR"/example_street.py`, dùng bộ kit `reconkit.py` (đọc docstring đầu file): `rk.cli`, `rk.start`, khối hộp `rk.box`, `rk.house` (nhà có cửa xoay và đèn sảnh), `rk.road`, `rk.fence`, `rk.grass`, `rk.tree`, `rk.bush`, `rk.lamp`, `rk.suv` + `rk.drive` + `rk.headlights`, người nộm `rk.Person` (+ `.walk`, khớp tay chân để gõ cửa, vẫy tay), `rk.light`, `rk.world`, `rk.camera`, `rk.finish`. Thiếu vật gì thì dựng thêm bằng `rk.box` / `rk.prim` / `rk.mat` **trong file của dự án**; không sửa bộ kit gốc, không tải asset ngoài khi người dùng chưa duyệt.
+- Cấu trúc file: bối cảnh dựng **trước, một lần**; sau đó mỗi cảnh một nhánh `if A.shot == …` chỉ thêm diễn viên, hành động, camera.
+- Ảnh thử: mỗi cảnh 2–3 khung (đầu, lúc hành động chính, cuối) bằng `--still 1,60,120 --pct 50 --frames 4_images/stills` (khoảng 20–40 s mỗi lệnh trên RTX). Ghép `4_images/sheet_blender_<n>.jpg`, **tự xem** rồi mới báo. Soát:
+  - mặt bằng khớp `places` của hồ sơ; người đứng đúng chỗ dữ kiện nói;
+  - chân không trượt (dùng `.walk`, quãng đường và số khung hợp lý: người đi bộ ~1,2–1,5 m/s), không ai xuyên tường, xuyên cửa;
+  - đủ sáng để đọc được hành động; cảnh đêm cần ít nhất một nguồn sáng ấm gần chủ thể;
+  - `fstop` nhỏ (0,1–0,35) cho cảm giác mô hình thu nhỏ, nhưng chủ thể phải nét;
+  - không có mặt người, không biển số, không chữ đọc được trên vật thể.
+- Lưu bối cảnh: `--save film/blender/<tên>.blend` để người dùng mở bằng tay. Manifest: `kind: "blender"`, `file` = ảnh thử, `usd: 0`.
+- **Chưa render đủ khung ở bước này**: số khung phụ thuộc lời dẫn (bước 5), render đủ khung tốn ~1,5 s mỗi khung.
+
+**4.12.8 Render và dựng (bước 6).**
+- Số khung của mỗi cảnh = độ dài đoạn lời dẫn của cảnh đó (theo `voice.json`) + chuyển cảnh; sửa bảng `rk.cli({...})` cho khớp rồi mới render. Hành động trong cảnh (cửa mở, xe dừng, tay gõ) canh theo chữ của lời dẫn: việc gì lời dẫn nhắc thì xảy ra đúng lúc đó, không sớm hơn 1 s.
+- Render từng cảnh: `--frames <thư mục tạm của cảnh> --mp4 film/public/blender/<cảnh>.mp4` (một cảnh 4–9 s mất khoảng 3–8 phút: chạy nền, **lần lượt từng cảnh**, không chạy hai Blender cùng lúc trên một GPU). Xong cảnh nào xoá thư mục khung PNG của cảnh đó.
+- Kích thước: phim có letterbox thì render 1920×880 (mặc định của kit) và đặt clip giữa hai thanh; không letterbox thì `--size 1920x1080`.
+- Trong engine: clip làm nền cảnh (`OffthreadVideo`, như clip parallax ở mục 4.9), phía trên là nhãn mức (góc dưới trái, nhỏ, chữ mono, mờ ~55%), đồng hồ/địa điểm nếu có dữ kiện A, phụ đề. Không chỉnh tốc độ clip Blender để vừa lời dẫn: render lại với số khung đúng.
+- Tiếng động khớp hành động trong hình (chốt cửa, xe tới, tắt máy, tiếng gõ): lấy số khung của hành động từ file cảnh Blender, không ước lượng.
+- Soát thêm vào mục 9: ảnh tĩnh mỗi cảnh ở lúc hành động chính; nhãn đúng `basis`; giờ, tên, số trên hình khớp `dossier.json`; không cảnh nào ghi «THEO HỒ SƠ» mà có chi tiết tự dựng trong khung.
+
+**4.12.9 Sơ đồ hiện trường 3D (công cụ `three`, bước 6).** *(Nguồn gốc: 2026-11-30, người dùng hỏi cách dựng đồ họa của game có dùng làm video được không; cảnh thử 13 s render 21,5 s, so với 483 s cho 284 khung Blender.)*
+- **Chia việc với Blender:** `three` cho cảnh nhìn từ trên, đọc vị trí và đường đi; `blender` cho cảnh cận cần ánh sáng thật, xóa phông, chất liệu (cửa mở đèn tràn ra, đèn pha quét mặt đường). Người và xe trong sơ đồ là khối tượng trưng: **không đưa camera xuống gần hơn ~12 m** và không dùng cho cận cảnh.
+- **Cùng một bối cảnh, cùng toạ độ:** sơ đồ dùng đúng `sets` của phiếu cảnh và đúng toạ độ của file Blender (`(x, y, z)` Blender = `(x, z, −y)` three), để cảnh sơ đồ và cảnh Blender của cùng một nơi khớp nhau khi cắt cạnh nhau.
+- **Cách viết** (cẩm nang `film/ENGINE.md` mục «Plan kit», mẫu `showcase/Plan3D.tsx` của engine): dòng thời gian của cảnh là hằng số khung; vị trí là hàm của khung; mô hình dựng một lần; vệt chấm (`Trail`) chỉ vẽ phần đã đi; nhãn `Pin` bám vật thể bằng `projector`.
+- **Nhịp:** camera mở đầu cao, gần thẳng đứng (thấy cả khu), hạ dần về nơi hành động kết thúc; không đứng yên. Mỗi vật thể chuyển động có một nhãn hiện khi nó bắt đầu và tắt khi nó dừng. Người đi 1,2–1,5 m/s, xe trong phố 20–40 km/h rồi chậm dần: không tua nhanh để vừa lời dẫn mà không ghi rõ.
+- **Đồng hồ:** chỉ hiện giờ thật (`22:31`) khi có dữ kiện A cho từng mốc; không thì hiện thời gian của cảnh (`T + 00:07`) hoặc không hiện.
+- **Nhãn mức:** vị trí và đường đi suy từ lời khai là B, tự dựng là C; sơ đồ hầu như không bao giờ là A trừ khi có bản vẽ hiện trường hoặc camera an ninh trong hồ sơ.
+- **Soát:** ảnh tĩnh ở lúc mỗi vật thể bắt đầu, dừng, và cuối cảnh; nhãn không đè lên nhau, không đè dòng nhãn mức ở góc; vệt chấm không chạy qua nhà hay tường; khung không gần đen (thiếu tone mapping) và không cháy đỏ quanh đèn.
+
 ## 5. Chuyển động và hiệu ứng
 
 5.1 **Không dùng nội suy tuyến tính** cho vật sống. Dùng lò xo (spring) hoặc easing vào/ra, có quán tính.
@@ -563,6 +647,19 @@ Không phải shot hồ sơ, giữ component cũ: clip phỏng vấn (`QuoteClip
  "open_decisions": ["điều người dùng nên quyết ở cổng duyệt"]}
 ```
 
+Phim mô phỏng sự việc (pipeline `recon`, mục 4.12): thêm `1_script/dossier.json` (hồ sơ sự việc) và `dossier.md` (bản đọc được của nó); mỗi beat của `script.json` thêm `"facts": ["F03"]`, `"basis": "A|B|C"`.
+```json
+{"question": "câu hỏi trung tâm một câu", "genre": "crime|history|fiction|scripture|other",
+ "facts": [{"id": "F03", "when": "2025-04-17 21:19", "where": "L1", "who": ["P2"], "what": "gửi tin nhắn …",
+   "quote": "nguyên văn nếu có", "sources": ["S1"], "level": "A|B|C", "note": "B: suy từ F02 + F05"}],
+ "people": [{"id": "P1", "name": "...", "role": "nạn nhân", "status": "bị cáo, chưa kết án", "nameable": true, "note": ""}],
+ "places": [{"id": "L1", "name": "...", "layout": "nhà một tầng, cửa chính hướng nam, cách lề đường ~7 m", "time_light": "đêm, đèn đường natri", "sources": ["S2"]}],
+ "objects": [{"id": "O1", "name": "SUV tối màu", "detail": "...", "sources": ["S1"], "level": "A"}],
+ "disputes": [{"id": "D1", "text": "...", "sides": [{"claim": "...", "sources": ["S3"]}]}],
+ "unknowns": ["..."], "risks": {"legal": "...", "copyright": "...", "sensitive": "..."},
+ "review": {"by": "agent độc lập", "checked": 42, "problems": [{"beat": "b03", "text": "nói quá nguồn", "fix": "...", "fixed": true}]}}
+```
+
 ### 11.2 Bước 2: `2_cast/cast.json` (+ `choices.json` do app ghi)
 ```json
 {"style": "chuỗi phong cách chung",
@@ -611,6 +708,14 @@ Phim hồ sơ (pipeline `dossier`, mục 4.11): thêm danh sách bằng chứng 
      "at": "l13", "reveal": "l13:Prince", "label": "Prince Bernhard", "stamp": {"text": "Verified", "at": "l13:confirmed", "ink": "green"}}]}}]}
 ```
 Các kiểu khác: `{"kind": "board", "cards": [{"id": "a", …}], "links": [{"a": "a", "b": "b", "at": "l20:four", "label": "4 shared members"}]}`, `{"kind": "archive", "clip": {"src": "evidence/E09.mp4", "gate": "film|tv", "color": false}}`, `{"kind": "logo", "logo": {"src": "evidence/cfr.png", "aspect": 1.6, "title": "Council on Foreign Relations", "sub": "1921 · New York", "ghosts": ["Bilderberg", "1001 Club"]}}`, `{"kind": "years", "years": [{"label": "1954", "at": "l30:1954"}], "card": {"src": "…", "aspect": 0.8}}`. Cảnh tái hiện trong phim hồ sơ giữ khối `layers`/`camera` của mục 4.10 và `"reconstruction": true`.
+
+Phim mô phỏng sự việc (pipeline `recon`, mục 4.12): thêm `sets` và mỗi cảnh ghi công cụ, căn cứ và nhãn. `cast.json`: nhân vật có `"depiction": "mannequin"`, `"figure": {"type": "man|woman|child", "hood": false, "h": 1.0}`, không `candidates`.
+```json
+{"sets": [{"id": "set_street", "name": "...", "places": ["L1"], "layout": "mặt bằng, kích thước, vật thể", "from_facts": ["F01"], "invented": "mẫu nhà, cây, hàng rào"}],
+ "scenes": [{"id": "sc04", "beats": ["b04"], "duration_sec": 6, "tool": "blender|three|parallax|graphic", "set": "set_street", "time": "night|day",
+   "action": "khung 14–74: người mẹ đi từ sảnh ra cửa; khung 22–62: cửa mở", "camera": "push-in từ cổng tới cửa, 50 mm",
+   "facts": ["F07"], "basis": "B", "label": "PHỎNG DỰNG", "sound": ["chốt cửa @ khung 24"]}]}
+```
 
 ### 11.4 Bước 4: `4_images/manifest.json`
 ```json
@@ -703,3 +808,5 @@ Cách cập nhật: sửa đúng mục liên quan ở trên (ngắn gọn, có l
 - 2026-11-03 · Creater Vid · Thêm cách dựng hình thứ tư **hồ sơ tư liệu thật** (`pipeline: dossier`), rút từ hai video kênh Moon: khung kể hồ sơ vụ việc / đường hang thỏ, mỗi danh từ riêng một bằng chứng thật, ảnh in và trang tài liệu dựng 2.5D trên bàn, highlight và dấu đồng bộ theo chữ lời dẫn (engine `src/dossier`, `scripts/pagecap.mjs`); duyệt bước 3 = duyệt tải bằng chứng; AI chỉ tái hiện cảnh không có ảnh → mục 2, 2.1, 4.11, 11.3.
 - 2026-11-04 · Creater Vid · Bước 1 lập thêm **bản thiết kế dự án** `blueprint.json` (cách làm, xương sống, từng hồi, kho nguyên liệu dự kiến, kế hoạch các bước, ngân sách); app vẽ thành trang 🧭 Sơ đồ dự án để duyệt trước khi làm → mục 2.1, 11.1.
 - 2026-11-04 · Creater Vid · `blueprint.json` thêm **cây nội dung** (`tree`: mỗi hồi why/how, mỗi beat point/why/how/ideas); app vẽ thành sơ đồ cây luận đề → hồi → beat → ý con để duyệt nội dung kịch bản → mục 2.1 bước 8, 11.1.
+- 2026-11-30 · Creater Vid · Thêm cách dựng hình **mô phỏng sự việc** (`pipeline: recon`): hồ sơ sự việc lập từ tài liệu gốc (`dossier.json`, mỗi dữ kiện mức A/B/C), kịch bản chỉ viết từ hồ sơ và có lượt soát độc lập, người nộm không mặt trong bối cảnh 3D dựng bằng script Blender (`recon/reconkit.py`), nhãn mức trên từng cảnh; video kênh khác không là nguồn dữ kiện → mục 4.12, 11.1, 11.3.
+- 2026-11-30 · Creater Vid · Cách dựng mô phỏng sự việc thêm công cụ thứ tư `three`: sơ đồ hiện trường 3D vẽ bằng three.js trong engine (`src/plan3d`), cho cảnh «ai ở đâu, đi đường nào»; Blender giữ cảnh cận → mục 4.12.6, 4.12.9, 11.3.

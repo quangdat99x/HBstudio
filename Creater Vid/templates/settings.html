@@ -20,6 +20,7 @@
         {% if c.action == 'install_engine' %}<button class="btn btn-tiny btn-primary" onclick="startJob('install_engine')">Cài engine</button>
         {% elif c.action == 'ensure_browser' %}<button class="btn btn-tiny btn-primary" onclick="startJob('ensure_browser')">Tải Chrome</button>
         {% elif c.action == 'probe' %}<button class="btn btn-tiny" onclick="probe()" id="probe-btn">Chạy thử Claude</button>
+            <button class="btn btn-tiny {{ 'btn-primary' if c.state == 'error' else '' }}" onclick="claudeLogin(this)" title="Mở cửa sổ claude auth login trên máy này">Đăng nhập lại Claude</button>
         {% elif c.action == 'check_elevenlabs' %}<button class="btn btn-tiny" onclick="checkProvider('elevenlabs')">Kiểm tra</button>
         {% elif c.action == 'check_fal' %}<button class="btn btn-tiny" onclick="checkProvider('fal')">Kiểm tra</button>
         {% elif c.action == 'check_openai' %}<button class="btn btn-tiny" onclick="checkProvider('openai')">Kiểm tra</button>
@@ -56,10 +57,11 @@
     </div>
     <label class="check"><input type="checkbox" name="auto_advance" {{ 'checked' if s.auto_advance == '1' }}> Dự án mới tự chạy hết các bước, không chờ duyệt</label>
     <label>Cách dựng hình mặc định<select class="input" name="pipeline" style="max-width:460px">
-      <option value="layered" {{ 'selected' if s.pipeline not in ('fullframe', 'stacked', 'dossier') }}>Ghép lớp: nhân vật tách nền ghép lên nền vẽ (cách cũ)</option>
+      <option value="layered" {{ 'selected' if s.pipeline not in ('fullframe', 'stacked', 'dossier', 'recon') }}>Ghép lớp: nhân vật tách nền ghép lên nền vẽ (cách cũ)</option>
       <option value="stacked" {{ 'selected' if s.pipeline == 'stacked' }}>Xếp lớp: GPT vẽ 2–4 lớp riêng của mỗi cảnh, engine xếp lớp và đi camera thật (mới)</option>
       <option value="fullframe" {{ 'selected' if s.pipeline == 'fullframe' }}>Ảnh liền khối → 3D: mỗi cảnh một ảnh hoàn chỉnh, camera 3D trên GPU (cách mới)</option>
       <option value="dossier" {{ 'selected' if s.pipeline == 'dossier' }}>Hồ sơ tư liệu: ảnh, trang tài liệu, footage thật dựng như vật chứng; AI chỉ tái hiện cảnh không có ảnh (mới)</option>
+      <option value="recon" {{ 'selected' if s.pipeline == 'recon' }}>Mô phỏng sự việc: hồ sơ sự việc từ tài liệu gốc, người nộm trong bối cảnh 3D Blender, nhãn mức A/B/C (mới)</option>
     </select></label>
   </div>
 </section>
@@ -285,6 +287,7 @@
       <label>Python tách nền (torch + BiRefNet)<input class="input mono" name="bgremove_python" value="{{ s.bgremove_python }}"></label>
       <label>Python có faster-whisper<input class="input mono" name="whisper_python" value="{{ s.whisper_python }}"></label>
       <label>ffmpeg.exe (trống = PATH, rồi E:\Tool\video-cutter-portable)<input class="input mono" name="ffmpeg" value="{{ s.ffmpeg }}"></label>
+      <label>blender.exe (trống = tự tìm: PATH, thư mục Blender cạnh thư mục Tool, Program Files)<input class="input mono" name="blender_exe" value="{{ s.blender_exe }}"></label>
     </div>
     <div class="section-title">Nguồn tùy chọn: kho highlight JRE (chỉ đọc)</div>
     <div class="grid2">
@@ -332,6 +335,19 @@ async function probe(){
   b.disabled = false;
   out.innerHTML = r.ok ? `<span class="ok">✓ Claude trả lời "${esc((r.result || '').trim())}"</span> · ${esc(r.summary || '')}`
                        : `<span class="error">✕ ${esc(r.error || 'lỗi')}</span>` + (r.logged_in === false ? ' · chưa đăng nhập' : '');
+}
+async function claudeLogin(b){   // opens `claude auth login` on this machine, then waits for the login to come back
+  const out = document.getElementById('probe-out');
+  b.disabled = true;
+  const r = await api('/api/claude/login', {});
+  if(r.error){ b.disabled = false; out.innerHTML = `<span class="error">✕ ${esc(r.error)}</span>`; return; }
+  out.innerHTML = `<span class="spin"></span> ${esc(r.message || 'đã mở cửa sổ đăng nhập Claude')}`;
+  const until = Date.now() + 10 * 60 * 1000;
+  const t = setInterval(async () => {
+    let st = null; try { st = await (await fetch('/api/claude/auth?force=1')).json(); } catch(e) {}
+    if(st && st.logged_in){ clearInterval(t); out.innerHTML = `<span class="ok">✓ đã đăng nhập lại Claude${st.email ? ' · ' + esc(st.email) : ''}</span>`; setTimeout(() => location.reload(), 1200); }
+    else if(Date.now() > until){ clearInterval(t); b.disabled = false; out.innerHTML = '<span class="error">✕ chưa thấy đăng nhập, bấm lại nếu cửa sổ đã đóng</span>'; }
+  }, 4000);
 }
 // ---------------------------------------------------------------- generation APIs
 async function geminiWeb(action){   // Gemini web: the app's own Chrome profile (sign in once, check without a window)

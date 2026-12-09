@@ -248,6 +248,34 @@ Desk tones: night (default), paper, steel, cork, black.
 - Not dossier shots: interview clips (`QuoteClip`), maps (news-map template), numbers (`CountUp`), reconstructions
   (`LayerScene`). Film-level Grain / Vignette / Letterbox stay on top as in every film.
 
+## Plan kit (pipeline `recon`, rulebook 4.12: a 3D site plan drawn by three.js)
+
+`import {PlanStage, camPath, projector, along, Road, House, Block, Patch, Tree, Lamp, Car, Person, Trail, Pulse, Pin} from '../plan3d';`
+For scenes that answer *who was where, when, which way*: a stylised model seen from above, a vehicle and people as
+tokens that leave a dotted trail, labels pinned to the objects. It renders with the film (about 0.06 s a frame against
+~1.7 s for a Blender Cycles frame), so use it for the plan and timeline scenes and keep Blender for the close, lit ones.
+Worked example: `engine/showcase/Plan3D.tsx` -> `engine/out/showcase/plan3d_showcase.mp4` (re-render inside engine/:
+`npx remotion render showcase/index.ts Plan3DShowcase out/showcase/plan3d_showcase.mp4 --gl=angle`;
+stills: `node showcase/stills.mjs --comp Plan3DShowcase 60 150 240 350`).
+
+- **Units and axes**: metres, y up, ground y = 0. A Blender set built with reconkit maps as `(x, y, z)_blender -> (x, z, -y)_three`:
+  give both tools the same coordinates so a plan scene and a Blender shot of the same place agree.
+- **Pattern of a scene** (follow the example): 1) the scene's timeline as constants (frames), 2) positions as functions of
+  the frame, 3) the model, built once, 4) the moving pieces, 5) labels. Nothing keeps state: every prop comes from `useCurrentFrame()`.
+- `<PlanStage shot={camPath(keys, f)} time="night|day">`: canvas, camera, sky, moon/sun with shadows, ground, bloom and ACES
+  tone mapping. `camPath([[frame, pos, lookAt], ...], f)` eases between keys; start high and nearly top-down, come down toward
+  the place where the action ends. Do not use `engine/PostFx` here (it writes linear values: the frame comes out almost black).
+- Model: `Road` (along X, kerbs, centre line), `House` (`lit` 0..1, `door` = x of the front door for the building that matters,
+  `front` +1/-1, `flat` roof), `Block` (anything else: walls, fences, furniture, a room cut open), `Patch` (paths, lawns, floors),
+  `Tree`, `Lamp` (`shadow` only on the two nearest the action: every shadow light costs a pass).
+- Moving pieces: `Car` (`p`, `heading`, `lights` 0..1, `roll` = metres driven), `Person` (`p`, `step` = frame while walking,
+  `show`, `lean`, `ring` colour per person or group), `Trail` (`pts`, `u` 0..1 = how much of the way is drawn),
+  `Pulse` (one expanding ring: a knock, a shot heard, a phone ringing). `along(pts, u)` walks a polyline at constant speed:
+  people ~1.2-1.5 m/s, so a 9 m path takes about 200 frames.
+- Labels: `const proj = projector(shot)` then `<Pin at={proj([x, y, z])} text sub o color />` as DOM over the canvas (same camera,
+  so the pin sticks to the object). Titles, clock, the A/B/C tag: plain DOM like every scene; Grain / Vignette / Letterbox on top.
+- People are faceless tokens, vehicles are blocks: fine from above, not for close-ups. A close-up is a Blender shot.
+
 ## Text and quotes
 
 - `<Caption text from to cite words>`: word-by-word reveal, bottom band above the letterbox, balanced lines.

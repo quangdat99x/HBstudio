@@ -1,0 +1,12 @@
+config/settings.yaml
+config/proxy_history.csv
+config/service_account.json
+.env
+output/
+cache/
+logs/
+__pycache__/
+*.pyc
+_claude_tmp/
+# Shortcut chứa đường dẫn pythonw của từng máy: Tao-shortcut.vbs tạo lại
+GPM Bot.lnk
